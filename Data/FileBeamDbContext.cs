@@ -1,0 +1,124 @@
+using FileBeam.Models;
+using Microsoft.EntityFrameworkCore;
+
+namespace FileBeam.Data;
+
+public sealed class FileBeamDbContext(DbContextOptions<FileBeamDbContext> options)
+    : DbContext(options)
+{
+    public DbSet<Account> Accounts => Set<Account>();
+
+    public DbSet<ApiKey> ApiKeys => Set<ApiKey>();
+
+    public DbSet<UploadRecord> Uploads => Set<UploadRecord>();
+
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
+    {
+        modelBuilder.Entity<Account>(entity =>
+        {
+            entity.ToTable("accounts");
+            entity.HasKey(account => account.Id);
+
+            entity.Property(account => account.Id)
+                .HasColumnName("id")
+                .ValueGeneratedNever();
+
+            entity.Property(account => account.Name)
+                .HasColumnName("name")
+                .HasMaxLength(200)
+                .IsRequired();
+
+            entity.Property(account => account.Status)
+                .HasColumnName("status")
+                .HasMaxLength(30)
+                .IsRequired();
+
+            entity.Property(account => account.CreatedAt)
+                .HasColumnName("created_at")
+                .IsRequired();
+        });
+
+        modelBuilder.Entity<ApiKey>(entity =>
+        {
+            entity.ToTable("api_keys");
+            entity.HasKey(key => key.Id);
+
+            entity.Property(key => key.Id).HasColumnName("id").ValueGeneratedNever();
+            entity.Property(key => key.AccountId).HasColumnName("account_id");
+            entity.Property(key => key.Label).HasColumnName("label").HasMaxLength(200).IsRequired();
+            entity.Property(key => key.KeyPrefix).HasColumnName("key_prefix").HasMaxLength(32).IsRequired();
+            entity.Property(key => key.KeyHash).HasColumnName("key_hash").HasMaxLength(64).IsRequired();
+            entity.Property(key => key.Scopes).HasColumnName("scopes").HasColumnType("text[]").IsRequired();
+            entity.Property(key => key.CreatedAt).HasColumnName("created_at").IsRequired();
+            entity.Property(key => key.LastUsedAt).HasColumnName("last_used_at");
+            entity.Property(key => key.RevokedAt).HasColumnName("revoked_at");
+
+            entity.HasIndex(key => key.KeyHash)
+                .IsUnique()
+                .HasDatabaseName("ux_api_keys_key_hash");
+
+            entity.HasIndex(key => key.KeyPrefix)
+                .HasDatabaseName("ix_api_keys_key_prefix");
+
+            entity.HasOne(key => key.Account)
+                .WithMany(account => account.ApiKeys)
+                .HasForeignKey(key => key.AccountId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<UploadRecord>(entity =>
+        {
+            entity.ToTable("uploads");
+            entity.HasKey(upload => upload.Id);
+
+            entity.Property(upload => upload.Id).HasColumnName("id").ValueGeneratedNever();
+            entity.Property(upload => upload.AccountId).HasColumnName("account_id");
+            entity.Property(upload => upload.ApiKeyId).HasColumnName("api_key_id");
+            entity.Property(upload => upload.CloudinaryAssetId)
+                .HasColumnName("cloudinary_asset_id")
+                .HasMaxLength(200)
+                .IsRequired();
+            entity.Property(upload => upload.CloudinaryPublicId)
+                .HasColumnName("cloudinary_public_id")
+                .HasMaxLength(500)
+                .IsRequired();
+            entity.Property(upload => upload.SecureUrl)
+                .HasColumnName("secure_url")
+                .HasMaxLength(2000)
+                .IsRequired();
+            entity.Property(upload => upload.OriginalFileName)
+                .HasColumnName("original_file_name")
+                .HasMaxLength(500)
+                .IsRequired();
+            entity.Property(upload => upload.ContentType)
+                .HasColumnName("content_type")
+                .HasMaxLength(200);
+            entity.Property(upload => upload.ResourceType)
+                .HasColumnName("resource_type")
+                .HasMaxLength(30)
+                .IsRequired();
+            entity.Property(upload => upload.Format)
+                .HasColumnName("format")
+                .HasMaxLength(50);
+            entity.Property(upload => upload.Bytes).HasColumnName("bytes").IsRequired();
+            entity.Property(upload => upload.CreatedAt).HasColumnName("created_at").IsRequired();
+
+            entity.HasIndex(upload => upload.CloudinaryAssetId)
+                .IsUnique()
+                .HasDatabaseName("ux_uploads_cloudinary_asset_id");
+
+            entity.HasIndex(upload => new { upload.AccountId, upload.CreatedAt })
+                .HasDatabaseName("ix_uploads_account_created_at");
+
+            entity.HasOne(upload => upload.Account)
+                .WithMany(account => account.Uploads)
+                .HasForeignKey(upload => upload.AccountId)
+                .OnDelete(DeleteBehavior.Cascade);
+
+            entity.HasOne(upload => upload.ApiKey)
+                .WithMany()
+                .HasForeignKey(upload => upload.ApiKeyId)
+                .OnDelete(DeleteBehavior.SetNull);
+        });
+    }
+}
