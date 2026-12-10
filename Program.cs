@@ -91,6 +91,15 @@ app.Use(async (context, next) =>
             "/v1/uploads",
             StringComparison.OrdinalIgnoreCase);
 
+    var logger = context.RequestServices
+    .GetRequiredService<ILoggerFactory>()
+    .CreateLogger("UploadPreflight");
+
+    logger.LogInformation(
+        "Upload preflight: path={Path}, contentLength={ContentLength}",
+        context.Request.Path,
+        context.Request.ContentLength);
+
     if (isUploadRequest &&
         context.Request.ContentLength is long contentLength &&
         contentLength > maxUploadRequestBytes)
