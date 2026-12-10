@@ -1,0 +1,16 @@
+.git
+.vs
+.vscode
+.idea
+**/bin
+**/obj
+**/TestResults
+appsettings.Development.json
+appsettings.Local.json
+secrets.json
+**/secrets.json
+.env
+.env.*
+*.pfx
+creds.txt
+FileBeam.http
