@@ -80,6 +80,35 @@ if (app.Environment.IsDevelopment())
     app.MapOpenApi();
 }
 
+app.Use(async (context, next) =>
+{
+    const long maxUploadRequestBytes = 26 * 1024 * 1024;
+
+    var isUploadRequest =
+        HttpMethods.IsPost(context.Request.Method) &&
+        string.Equals(
+            context.Request.Path.Value,
+            "/v1/uploads",
+            StringComparison.OrdinalIgnoreCase);
+
+    if (isUploadRequest &&
+        context.Request.ContentLength is long contentLength &&
+        contentLength > maxUploadRequestBytes)
+    {
+        context.Response.StatusCode = StatusCodes.Status413PayloadTooLarge;
+
+        await context.Response.WriteAsJsonAsync(new
+        {
+            error = "request_too_large",
+            message = "The upload request exceeds the 26 MiB limit."
+        });
+
+        return;
+    }
+
+    await next();
+});
+
 app.UseHttpsRedirection();
 app.UseRouting();
 app.UseRateLimiter();

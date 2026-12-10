@@ -18,4 +18,3 @@ WORKDIR /app
 COPY --from=build /app/publish .
 ENTRYPOINT ["dotnet", "FileBeam.dll"]
 
-
