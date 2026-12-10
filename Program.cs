@@ -43,6 +43,10 @@ builder.Services.AddAuthorization(options =>
     options.AddPolicy("UploadsWrite", policy =>
         policy.RequireAuthenticatedUser()
             .RequireClaim("scope", "uploads:write"));
+        
+    options.AddPolicy("ApiKeysManage", policy =>
+        policy.RequireAuthenticatedUser()
+            .RequireClaim("scope", "keys:manage"));
 });
 
 builder.Services.AddRateLimiter(options =>

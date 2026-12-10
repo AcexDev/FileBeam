@@ -41,7 +41,10 @@ public static class BootstrapCommand
 
         var issuedKey = await apiKeyService.CreateAsync(
             account.Id,
-            "Initial API key");
+            new CreateApiKeyData(
+                "Initial API key",
+                ["uploads:read", "uploads:write", "keys:manage"])
+            );
 
         await transaction.CommitAsync();
 
