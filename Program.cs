@@ -1,11 +1,15 @@
 using System.Threading.RateLimiting;
 using FileBeam.Data;
+using FileBeam.Models;
 using FileBeam.Security;
 using FileBeam.Services;
 using FileBeam.Setup;
 using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
+
+const long maxUploadRequestBytes = 26L * 1024 * 1024;
 
 var isBootstrap = args.Contains("--bootstrap", StringComparer.Ordinal);
 var webArgs = args
@@ -43,7 +47,7 @@ builder.Services.AddAuthorization(options =>
     options.AddPolicy("UploadsWrite", policy =>
         policy.RequireAuthenticatedUser()
             .RequireClaim("scope", "uploads:write"));
-        
+
     options.AddPolicy("ApiKeysManage", policy =>
         policy.RequireAuthenticatedUser()
             .RequireClaim("scope", "keys:manage"));
@@ -52,6 +56,20 @@ builder.Services.AddAuthorization(options =>
 builder.Services.AddRateLimiter(options =>
 {
     options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+    options.OnRejected = async (context, cancellationToken) =>
+    {
+        var httpContext = context.HttpContext;
+        httpContext.Response.StatusCode = StatusCodes.Status429TooManyRequests;
+
+        await httpContext.Response.WriteAsJsonAsync(
+            new ApiResponse<object>(
+                false,
+                "Too many requests. Please try again later.",
+                null,
+                [],
+                new { traceId = httpContext.TraceIdentifier }),
+            cancellationToken);
+    };
 
     options.AddFixedWindowLimiter("api", limiter =>
     {
@@ -63,8 +81,27 @@ builder.Services.AddRateLimiter(options =>
 });
 
 builder.Services.AddControllers();
-builder.Services.AddOpenApi();
+builder.Services.Configure<ApiBehaviorOptions>(options =>
+{
+    options.InvalidModelStateResponseFactory = context =>
+    {
+        var errors = context.ModelState
+            .SelectMany(entry => entry.Value?.Errors ?? [])
+            .Select(error => string.IsNullOrWhiteSpace(error.ErrorMessage)
+                ? "The submitted value is invalid."
+                : error.ErrorMessage)
+            .ToArray();
 
+        return new BadRequestObjectResult(new ApiResponse<object>(
+            false,
+            "Validation failed.",
+            null,
+            errors,
+            new { traceId = context.HttpContext.TraceIdentifier }));
+    };
+});
+
+builder.Services.AddOpenApi();
 builder.Services.AddSingleton<CloudinaryStorage>();
 
 var app = builder.Build();
@@ -80,42 +117,55 @@ if (app.Environment.IsDevelopment())
     app.MapOpenApi();
 }
 
+// Outer middleware logs one structured summary per request; never log headers or bodies.
 app.Use(async (context, next) =>
 {
-    const long maxUploadRequestBytes = 26 * 1024 * 1024;
+    var stopwatch = System.Diagnostics.Stopwatch.StartNew();
 
-    var isUploadRequest =
-        HttpMethods.IsPost(context.Request.Method) &&
-        string.Equals(
-            context.Request.Path.Value,
-            "/v1/uploads",
-            StringComparison.OrdinalIgnoreCase);
-
-    var logger = context.RequestServices
-    .GetRequiredService<ILoggerFactory>()
-    .CreateLogger("UploadPreflight");
-
-    logger.LogInformation(
-        "Upload preflight: path={Path}, contentLength={ContentLength}",
-        context.Request.Path,
-        context.Request.ContentLength);
-
-    if (isUploadRequest &&
-        context.Request.ContentLength is long contentLength &&
-        contentLength > maxUploadRequestBytes)
+    try
     {
-        context.Response.StatusCode = StatusCodes.Status413PayloadTooLarge;
-
-        await context.Response.WriteAsJsonAsync(new
-        {
-            error = "request_too_large",
-            message = "The upload request exceeds the 26 MiB limit."
-        });
-
-        return;
+        await next();
     }
+    finally
+    {
+        stopwatch.Stop();
+        var logger = context.RequestServices
+            .GetRequiredService<ILoggerFactory>()
+            .CreateLogger("Request");
 
-    await next();
+        logger.LogInformation(
+            "{Method} {Path} responded {StatusCode} in {ElapsedMs} ms. TraceId: {TraceId}",
+            context.Request.Method,
+            context.Request.Path,
+            context.Response.StatusCode,
+            stopwatch.ElapsedMilliseconds,
+            context.TraceIdentifier);
+    }
+});
+
+app.UseExceptionHandler(errorApp =>
+{
+    errorApp.Run(async context =>
+    {
+        var exception = context.Features
+            .Get<Microsoft.AspNetCore.Diagnostics.IExceptionHandlerFeature>()
+            ?.Error;
+        var logger = context.RequestServices
+            .GetRequiredService<ILoggerFactory>()
+            .CreateLogger("UnhandledException");
+
+        logger.LogError(exception,
+            "Unhandled request exception. TraceId: {TraceId}",
+            context.TraceIdentifier);
+
+        context.Response.StatusCode = StatusCodes.Status500InternalServerError;
+        await context.Response.WriteAsJsonAsync(new ApiResponse<object>(
+            false,
+            "An unexpected error occurred.",
+            null,
+            [],
+            new { traceId = context.TraceIdentifier }));
+    });
 });
 
 app.UseHttpsRedirection();
@@ -124,6 +174,64 @@ app.UseRateLimiter();
 app.UseAuthentication();
 app.UseAuthorization();
 
-app.MapControllers();
+// Run after auth, but before MVC reads multipart form content.
+app.Use(async (context, next) =>
+{
+    var isUploadRequest =
+        HttpMethods.IsPost(context.Request.Method) &&
+        context.Request.Path.Equals("/v1/uploads", StringComparison.OrdinalIgnoreCase);
 
+    if (isUploadRequest &&
+        context.Request.ContentLength is long contentLength &&
+        contentLength > maxUploadRequestBytes)
+    {
+        var logger = context.RequestServices
+            .GetRequiredService<ILoggerFactory>()
+            .CreateLogger("UploadPreflight");
+        logger.LogWarning(
+            "Rejected oversized upload request. ContentLength: {ContentLength}; TraceId: {TraceId}",
+            contentLength,
+            context.TraceIdentifier);
+
+        context.Response.StatusCode = StatusCodes.Status413PayloadTooLarge;
+        await context.Response.WriteAsJsonAsync(new ApiResponse<object>(
+            false,
+            "The upload request is too large.",
+            null,
+            ["The maximum request size is 26 MiB."],
+            new { traceId = context.TraceIdentifier }));
+        return;
+    }
+
+    await next();
+});
+
+app.UseStatusCodePages(async statusContext =>
+{
+    var context = statusContext.HttpContext;
+    var (message, errors) = context.Response.StatusCode switch
+    {
+        StatusCodes.Status401Unauthorized =>
+            ("Authentication is required.", Array.Empty<string>()),
+        StatusCodes.Status403Forbidden =>
+            ("You are not authorized to perform this action.", Array.Empty<string>()),
+        StatusCodes.Status404NotFound =>
+            ("The requested resource was not found.", Array.Empty<string>()),
+        StatusCodes.Status429TooManyRequests =>
+            ("Too many requests. Please try again later.", Array.Empty<string>()),
+        StatusCodes.Status413PayloadTooLarge =>
+            ("The upload request is too large.", new[] { "The maximum request size is 26 MiB." }),
+        _ =>
+            ("The request could not be completed.", Array.Empty<string>())
+    };
+
+    await context.Response.WriteAsJsonAsync(new ApiResponse<object>(
+        false,
+        message,
+        null,
+        errors,
+        new { traceId = context.TraceIdentifier }));
+});
+
+app.MapControllers();
 await app.RunAsync();
