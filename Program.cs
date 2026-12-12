@@ -1,4 +1,5 @@
 using System.Threading.RateLimiting;
+using System.Text.Json.Nodes;
 using FileBeam.Data;
 using FileBeam.Models;
 using FileBeam.Security;
@@ -8,6 +9,8 @@ using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
+using Serilog;
+using Serilog.Events;
 
 const long maxUploadRequestBytes = 26L * 1024 * 1024;
 
@@ -17,6 +20,18 @@ var webArgs = args
     .ToArray();
 
 var builder = WebApplication.CreateBuilder(webArgs);
+
+builder.Host.UseSerilog((_, loggerConfiguration) => loggerConfiguration
+    .MinimumLevel.Information()
+    .MinimumLevel.Override("Microsoft.AspNetCore", LogEventLevel.Warning)
+    .MinimumLevel.Override("Microsoft.EntityFrameworkCore", LogEventLevel.Warning)
+    .Enrich.FromLogContext()
+    .WriteTo.Console()
+    .WriteTo.File(
+        path: Path.Combine(builder.Environment.ContentRootPath, "logs", "filebeam-.log"),
+        rollingInterval: RollingInterval.Day,
+        retainedFileCountLimit: 14,
+        shared: true));
 
 var connectionString =
     builder.Configuration.GetConnectionString("DefaultConnection")
@@ -101,7 +116,49 @@ builder.Services.Configure<ApiBehaviorOptions>(options =>
     };
 });
 
-builder.Services.AddOpenApi();
+builder.Services.AddOpenApi(options =>
+{
+    options.AddOperationTransformer((operation, _, _) =>
+    {
+        if (operation.Responses is null)
+            return Task.CompletedTask;
+
+        foreach (var response in operation.Responses)
+        {
+            if (response.Value.Content is null)
+                continue;
+
+            var isSuccess = response.Key.StartsWith('2');
+            foreach (var mediaType in response.Value.Content)
+            {
+                if (!mediaType.Key.Equals("application/json", StringComparison.OrdinalIgnoreCase))
+                    continue;
+
+                mediaType.Value.Example = JsonNode.Parse(isSuccess
+                    ? """
+                      {
+                        "success": true,
+                        "message": "Request completed successfully.",
+                        "data": {},
+                        "errors": [],
+                        "meta": null
+                      }
+                      """
+                    : """
+                      {
+                        "success": false,
+                        "message": "The request could not be completed.",
+                        "data": null,
+                        "errors": [],
+                        "meta": null
+                      }
+                      """);
+            }
+        }
+
+        return Task.CompletedTask;
+    });
+});
 builder.Services.AddSingleton<CloudinaryStorage>();
 
 var app = builder.Build();
@@ -115,6 +172,11 @@ if (isBootstrap)
 if (app.Environment.IsDevelopment())
 {
     app.MapOpenApi();
+    app.UseSwaggerUI(options =>
+    {
+        options.SwaggerEndpoint("/openapi/v1.json", "FileBeam API v1");
+        options.RoutePrefix = "swagger";
+    });
 }
 
 // Outer middleware logs one structured summary per request; never log headers or bodies.

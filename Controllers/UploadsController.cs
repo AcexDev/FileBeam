@@ -25,80 +25,45 @@ public sealed class UploadsController(
     [Consumes("multipart/form-data")]
     [RequestSizeLimit(MaxRequestBytes)]
     [RequestFormLimits(MultipartBodyLengthLimit = MaxRequestBytes)]
-    public async Task<IActionResult> Upload(
-        [FromForm] IFormFile? file,
-        CancellationToken cancellationToken)
+    [ProducesResponseType(typeof(ApiResponse<UploadResponse>), StatusCodes.Status201Created)]
+    [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status413PayloadTooLarge)]
+    [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status429TooManyRequests)]
+    [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status502BadGateway)]
+    public async Task<IActionResult> Upload([FromForm] IFormFile? file, CancellationToken cancellationToken)
     {
         if (file is null)
-        {
-            return BadRequest(new
-            {
-                error = "missing_file",
-                message = "Send one file in the multipart form field named 'file'."
-            });
-        }
-
+            return BadRequest(Failure("A file is required.", "Send one file in the multipart form field named 'file'."));
         if (file.Length == 0)
-        {
-            return BadRequest(new
-            {
-                error = "empty_file",
-                message = "The uploaded file is empty."
-            });
-        }
-
+            return BadRequest(Failure("The uploaded file is empty."));
         if (file.Length > MaxFileBytes)
-        {
-            return StatusCode(StatusCodes.Status413PayloadTooLarge, new
-            {
-                error = "file_too_large",
-                message = "The file exceeds the 25 MiB limit."
-            });
-        }
+            return StatusCode(StatusCodes.Status413PayloadTooLarge,
+                Failure("The file is too large.", "The maximum file size is 25 MiB."));
 
-        var accountIdValue = User.FindFirstValue(ClaimTypes.NameIdentifier);
-        if (!Guid.TryParse(accountIdValue, out var accountId))
-        {
-            return Unauthorized();
-        }
+        if (!Guid.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var accountId))
+            return Unauthorized(Failure("Authentication is required."));
 
-        Guid? apiKeyId = Guid.TryParse(
-            User.FindFirstValue("api_key_id"),
-            out var parsedApiKeyId)
-                ? parsedApiKeyId
-                : null;
+        Guid? apiKeyId = Guid.TryParse(User.FindFirstValue("api_key_id"), out var parsedApiKeyId)
+            ? parsedApiKeyId
+            : null;
 
-        var originalFileName = Path.GetFileName(
-            file.FileName.Replace('\\', '/'));
-
-        if (string.IsNullOrWhiteSpace(originalFileName))
-        {
-            originalFileName = "upload";
-        }
-
-        if (originalFileName.Length > 500)
-        {
-            originalFileName = originalFileName[..500];
-        }
+        var originalFileName = Path.GetFileName(file.FileName.Replace('\\', '/'));
+        if (string.IsNullOrWhiteSpace(originalFileName)) originalFileName = "upload";
+        if (originalFileName.Length > 500) originalFileName = originalFileName[..500];
 
         StoredCloudinaryAsset asset;
-
         try
         {
-            asset = await cloudinary.UploadAsync(
-                file,
-                accountId,
-                cancellationToken);
+            asset = await cloudinary.UploadAsync(file, accountId, cancellationToken);
         }
         catch (CloudinaryUploadException exception)
         {
-            logger.LogWarning(exception, "Cloudinary upload failed.");
-
-            return StatusCode(StatusCodes.Status502BadGateway, new
-            {
-                error = "storage_upload_failed",
-                message = "Cloudinary could not store the file."
-            });
+            logger.LogWarning(exception,
+                "Cloudinary upload failed for account {AccountId}, file size {FileSize} bytes. TraceId: {TraceId}",
+                accountId, file.Length, HttpContext.TraceIdentifier);
+            return StatusCode(StatusCodes.Status502BadGateway,
+                Failure("The file could not be stored."));
         }
 
         var upload = new UploadRecord
@@ -119,90 +84,64 @@ public sealed class UploadsController(
         db.Uploads.Add(upload);
         await db.SaveChangesAsync(cancellationToken);
 
-        var response = ToResponse(upload);
-
-        return CreatedAtAction(
-            nameof(GetById),
-            new { id = upload.Id },
-            response);
+        return CreatedAtAction(nameof(GetById), new { id = upload.Id },
+            Success("File uploaded successfully.", ToResponse(upload)));
     }
 
     [HttpGet]
     [Authorize(Policy = "UploadsRead")]
-    public async Task<IActionResult> List(
-        [FromQuery] int limit = 25,
-        [FromQuery] int offset = 0,
+    [ProducesResponseType(typeof(ApiResponse<IReadOnlyList<UploadResponse>>), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status403Forbidden)]
+    public async Task<IActionResult> List([FromQuery] int limit = 25, [FromQuery] int offset = 0,
         CancellationToken cancellationToken = default)
     {
-        var accountIdValue = User.FindFirstValue(ClaimTypes.NameIdentifier);
-        if (!Guid.TryParse(accountIdValue, out var accountId))
-        {
-            return Unauthorized();
-        }
+        if (!Guid.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var accountId))
+            return Unauthorized(Failure("Authentication is required."));
 
         limit = Math.Clamp(limit, 1, 100);
         offset = Math.Max(offset, 0);
 
-        var uploads = await db.Uploads
-            .AsNoTracking()
+        var uploads = await db.Uploads.AsNoTracking()
             .Where(upload => upload.AccountId == accountId)
             .OrderByDescending(upload => upload.CreatedAt)
             .ThenByDescending(upload => upload.Id)
-            .Skip(offset)
-            .Take(limit)
-            .ToListAsync(cancellationToken);
+            .Skip(offset).Take(limit).ToListAsync(cancellationToken);
 
-        return Ok(new
-        {
-            uploads = uploads.Select(ToResponse),
-            pagination = new { limit, offset }
-        });
+        return Ok(new ApiResponse<IReadOnlyList<UploadResponse>>(
+            true, "Uploads retrieved successfully.", uploads.Select(ToResponse).ToArray(), [],
+            new { limit, offset }));
     }
 
     [HttpGet("{id:guid}")]
     [Authorize(Policy = "UploadsRead")]
-    public async Task<IActionResult> GetById(
-        Guid id,
-        CancellationToken cancellationToken)
+    [ProducesResponseType(typeof(ApiResponse<UploadResponse>), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> GetById(Guid id, CancellationToken cancellationToken)
     {
-        var accountIdValue = User.FindFirstValue(ClaimTypes.NameIdentifier);
-        if (!Guid.TryParse(accountIdValue, out var accountId))
-        {
-            return Unauthorized();
-        }
+        if (!Guid.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var accountId))
+            return Unauthorized(Failure("Authentication is required."));
 
-        var upload = await db.Uploads
-            .AsNoTracking()
-            .FirstOrDefaultAsync(
-                item => item.Id == id && item.AccountId == accountId,
-                cancellationToken);
-
+        var upload = await db.Uploads.AsNoTracking()
+            .FirstOrDefaultAsync(item => item.Id == id && item.AccountId == accountId, cancellationToken);
         if (upload is null)
-        {
-            return NotFound();
-        }
+            return NotFound(Failure("The requested upload was not found."));
 
-        return Ok(ToResponse(upload));
+        return Ok(Success("Upload retrieved successfully.", ToResponse(upload)));
     }
 
+    private ApiResponse<T> Success<T>(string message, T data) =>
+        new(true, message, data, [], new { traceId = HttpContext.TraceIdentifier });
+
+    private ApiResponse<object> Failure(string message, params string[] errors) =>
+        new(false, message, null, errors, new { traceId = HttpContext.TraceIdentifier });
+
     private static UploadResponse ToResponse(UploadRecord upload) =>
-        new(
-            upload.Id,
-            upload.SecureUrl,
-            upload.OriginalFileName,
-            upload.ContentType,
-            upload.ResourceType,
-            upload.Format,
-            upload.Bytes,
-            upload.CreatedAt);
+        new(upload.Id, upload.SecureUrl, upload.OriginalFileName, upload.ContentType,
+            upload.ResourceType, upload.Format, upload.Bytes, upload.CreatedAt);
 }
 
-public sealed record UploadResponse(
-    Guid Id,
-    string Url,
-    string FileName,
-    string? ContentType,
-    string ResourceType,
-    string? Format,
-    long Bytes,
-    DateTimeOffset CreatedAt);
+public sealed record UploadResponse(Guid Id, string Url, string FileName, string? ContentType,
+    string ResourceType, string? Format, long Bytes, DateTimeOffset CreatedAt);

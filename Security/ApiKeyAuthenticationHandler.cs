@@ -27,6 +27,32 @@ public sealed class ApiKeyAuthenticationHandler
         _db = db;
     }
 
+
+    protected override Task HandleChallengeAsync(
+        Microsoft.AspNetCore.Authentication.AuthenticationProperties properties)
+    {
+        Response.StatusCode = StatusCodes.Status401Unauthorized;
+        return Response.WriteAsJsonAsync(new ApiResponse<object>(
+            false,
+            "Authentication is required.",
+            null,
+            [],
+            new { traceId = Context.TraceIdentifier }),
+            Context.RequestAborted);
+    }
+
+    protected override Task HandleForbiddenAsync(
+        Microsoft.AspNetCore.Authentication.AuthenticationProperties properties)
+    {
+        Response.StatusCode = StatusCodes.Status403Forbidden;
+        return Response.WriteAsJsonAsync(new ApiResponse<object>(
+            false,
+            "You are not authorized to perform this action.",
+            null,
+            [],
+            new { traceId = Context.TraceIdentifier }),
+            Context.RequestAborted);
+    }
     protected override async Task<AuthenticateResult> HandleAuthenticateAsync()
     {
         var headerValue = Request.Headers.Authorization.ToString();
