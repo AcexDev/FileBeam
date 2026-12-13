@@ -1,5 +1,6 @@
 using CloudinaryDotNet;
 using CloudinaryDotNet.Actions;
+using CloudinaryAccount = CloudinaryDotNet.Account;
 
 namespace FileBeam.Services;
 
@@ -30,8 +31,7 @@ public sealed class CloudinaryStorage
         }
 
         _cloudinary = new Cloudinary(
-            new Account(cloudName, apiKey, apiSecret));
-
+            new CloudinaryAccount(cloudName, apiKey, apiSecret));
         _cloudinary.Api.Secure = true;
     }
 
@@ -41,28 +41,24 @@ public sealed class CloudinaryStorage
         CancellationToken cancellationToken)
     {
         var safeFileName = Path.GetFileName(file.FileName.Replace('\\', '/'));
-
         if (string.IsNullOrWhiteSpace(safeFileName))
-        {
             safeFileName = "upload";
-        }
 
         await using var stream = file.OpenReadStream();
-
         var parameters = new RawUploadParams
         {
             File = new FileDescription(safeFileName, stream),
             AssetFolder = $"filebeam/{accountId:D}"
         };
 
-        var result = await _cloudinary.UploadAsync(
-            parameters,
-            "auto",
-            cancellationToken);
-
+        var result = await _cloudinary.UploadAsync(parameters, "auto", cancellationToken);
         if (result.Error is not null)
         {
-            throw new CloudinaryUploadException(result.Error.Message);
+            var errorMessage = result.Error.Message ?? "Cloudinary upload failed.";
+            var isFileSizeLimit = errorMessage.Contains(
+                "File size too large",
+                StringComparison.OrdinalIgnoreCase);
+            throw new CloudinaryUploadException(errorMessage, isFileSizeLimit);
         }
 
         return new StoredCloudinaryAsset(
@@ -75,5 +71,9 @@ public sealed class CloudinaryStorage
     }
 }
 
-public sealed class CloudinaryUploadException(string message)
-    : Exception(message);
+public sealed class CloudinaryUploadException(
+    string message,
+    bool isFileSizeLimit = false) : Exception(message)
+{
+    public bool IsFileSizeLimit { get; } = isFileSizeLimit;
+}

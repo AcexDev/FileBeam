@@ -95,7 +95,9 @@ Keys can grant only scopes permitted by the API's key-management rules. A key's 
 | Method | Route | Required scope | Purpose |
 | --- | --- | --- | --- |
 | `GET` | `/v1/auth/whoami` | Any valid key | Show the authenticated account, key ID, and scopes |
+| `POST` | `/v1/uploads/preflight` | `uploads:write` | Check file names, media types, and sizes before sending file bytes |
 | `POST` | `/v1/uploads` | `uploads:write` | Upload one multipart file using field name `file` |
+| `POST` | `/v1/uploads/batch` | `uploads:write` | Upload up to five multipart files using repeated `files` fields |
 | `GET` | `/v1/uploads?limit=25&offset=0` | `uploads:read` | List this account's uploads |
 | `GET` | `/v1/uploads/{id}` | `uploads:read` | Retrieve one of this account's uploads |
 | `GET` | `/v1/api-keys` | `keys:manage` | List key metadata |
@@ -103,9 +105,16 @@ Keys can grant only scopes permitted by the API's key-management rules. A key's 
 | `PATCH` | `/v1/api-keys/{id}` | `keys:manage` | Update a key label and/or scopes |
 | `DELETE` | `/v1/api-keys/{id}` | `keys:manage` | Revoke a key; success returns `204 No Content` |
 
-Upload requests use `multipart/form-data` with a single file field named `file`. For example:
+Call `/v1/uploads/preflight` before transferring files. Send a JSON `files` array with each file's `fileName`, `contentType`, and exact `sizeBytes`. The response reports the applicable limit and whether each file is accepted. It rejects non-video files above 10 MiB and videos above FileBeam's 25 MiB cap, so a client can avoid sending a file that will be rejected. The upload endpoint checks the actual multipart file size again before forwarding it to Cloudinary. Preflight depends on the client supplying accurate metadata; Cloudinary still enforces its own detected resource-type limits.
+
+Single upload requests use `multipart/form-data` with one file field named `file`. Batch upload requests use repeated file fields named `files` (up to five files), process files sequentially, and return per-file success/failure results. Each non-video file has a 10 MiB limit, each video has a 25 MiB FileBeam limit, and the batch request has a 126 MiB total request limit. For example, preflight a file before sending its multipart body:
 
 ```powershell
+curl.exe -X POST "http://localhost:5105/v1/uploads/preflight" `
+  -H "Authorization: Bearer upl_live_YOUR_KEY" `
+  -H "Content-Type: application/json" `
+  -d '{"files":[{"fileName":"file.pdf","contentType":"application/pdf","sizeBytes":7340032}]}'
+
 curl.exe -X POST "http://localhost:5105/v1/uploads" `
   -H "Authorization: Bearer upl_live_YOUR_KEY" `
   -F "file=@C:\path\to\file.pdf"
@@ -129,12 +138,9 @@ Errors set `success` to `false`, put a human-readable summary in `message`, and 
 
 ## Upload size limits
 
-FileBeam currently allows a file up to 25 MiB and a complete multipart request up to 26 MiB. The larger request cap leaves room for multipart boundaries and headers. These are application settings in `UploadsController` and `Program.cs`, not a Render plan limit. Raising them requires changing both file/request checks and considering memory, temporary disk, request duration, and Cloudinary's account limits.
+FileBeam allows non-video files up to 10 MiB and video files up to 25 MiB. A complete single multipart request is limited to 26 MiB, including boundaries and headers. A batch request is limited to 126 MiB. Cloudinary account limits also apply; the Cloudinary Free plan currently lists 10 MB maximum image/raw assets and 100 MB maximum video assets. These are separate Cloudinary plan limits. Chunking does not bypass them.
 
-Cloudinary's current Free plan allows up to 10 MB for image and raw assets and 100 MB for video assets. The actual Cloudinary limit depends on its resource type and your product environment plan. Cloudinary requires chunked API uploads above 100 MB, and chunking does not override your account limit.
-
-For larger files, a future signed direct-to-Cloudinary flow can avoid sending file bytes through Render. The API would authorize the caller and issue a short-lived signature; the client would upload directly to Cloudinary, then notify FileBeam so it can record ownership and metadata. Keep the API secret on the server; never expose it to the client.
-
+Uploads use the server-mediated endpoint: the client sends file bytes to FileBeam, which uploads them to Cloudinary and records metadata in PostgreSQL. Batch requests process up to five files sequentially and report results per file.
 ## Logging
 
 FileBeam uses Serilog to write structured logs to both standard output and daily files under `logs/` (`filebeam-YYYYMMDD.log`). The local file sink retains 14 files. Request logs include method, path, status, elapsed time, and trace ID; credentials, headers, and request bodies should not be logged.
