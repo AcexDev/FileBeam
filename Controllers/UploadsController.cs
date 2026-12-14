@@ -1,6 +1,8 @@
 using System.Security.Claims;
+using FileBeam.Contracts.Uploads;
 using FileBeam.Data;
 using FileBeam.Models;
+using FileBeam.Responses;
 using FileBeam.Services;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -252,7 +254,9 @@ public sealed class UploadsController(
         new(true, message, data, [], new { traceId = HttpContext.TraceIdentifier });
 
     private ApiResponse<object> Failure(string message, params string[] errors) =>
-        new(false, message, null, errors, new { traceId = HttpContext.TraceIdentifier });
+        new(false, message, null,
+            errors.Select(error => new ApiError(null, error)).ToArray(),
+            new { traceId = HttpContext.TraceIdentifier });
 
     private static string NormalizeFileName(string? value)
     {
@@ -284,25 +288,3 @@ public sealed class UploadsController(
             upload.Bytes,
             upload.CreatedAt);
 }
-
-public sealed record UploadResponse(
-    Guid Id,
-    string Url,
-    string FileName,
-    string? ContentType,
-    string ResourceType,
-    string? Format,
-    long Bytes,
-    DateTimeOffset CreatedAt);
-
-public sealed record BatchUploadItemResult(
-    string FileName,
-    bool Success,
-    string Message,
-    UploadResponse? Upload);
-
-public sealed record BatchUploadResult(
-    int Total,
-    int Succeeded,
-    int Failed,
-    IReadOnlyList<BatchUploadItemResult> Results);

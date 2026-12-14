@@ -1,10 +1,11 @@
-using System.ComponentModel.DataAnnotations;
 using System.Data;
 using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Text;
+using FileBeam.Contracts.Accounts;
 using FileBeam.Data;
 using FileBeam.Models;
+using FileBeam.Responses;
 using FileBeam.Services;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -13,13 +14,6 @@ using Microsoft.EntityFrameworkCore;
 using Npgsql;
 
 namespace FileBeam.Controllers;
-
-public sealed class CreateAccountRequest
-{
-    [Required]
-    [StringLength(200, MinimumLength = 1)]
-    public string Name { get; init; } = string.Empty;
-}
 
 [ApiController]
 [Route("v1/accounts")]
@@ -53,8 +47,6 @@ public sealed class AccountsController(
         CancellationToken cancellationToken)
     {
         var name = request.Name.Trim();
-        if (name.Length == 0)
-            return BadRequest(Failure("Invalid account name.", "Name cannot be blank."));
 
         if (string.IsNullOrWhiteSpace(idempotencyKey) ||
             idempotencyKey.Length > 128 ||
@@ -62,14 +54,11 @@ public sealed class AccountsController(
         {
             return BadRequest(Failure(
                 "A valid Idempotency-Key header is required.",
-                "Use a unique client-generated value up to 128 characters, such as a UUID."));
+                new ApiError("idempotencyKey", "Use a unique client-generated value up to 128 characters, such as a UUID.")));
         }
 
         if (!secretProtector.IsConfigured)
         {
-            logger.LogError(
-                "Account creation is unavailable because its encryption key is missing or invalid. TraceId: {TraceId}",
-                HttpContext.TraceIdentifier);
             return StatusCode(StatusCodes.Status503ServiceUnavailable,
                 Failure("Account creation is not configured."));
         }
@@ -231,16 +220,10 @@ public sealed class AccountsController(
         new(true, message, data, [], new { traceId = HttpContext.TraceIdentifier });
 
     private ApiResponse<object> Failure(string message, params string[] errors) =>
-        new(false, message, null, errors, new { traceId = HttpContext.TraceIdentifier });
+        new(false, message, null,
+            errors.Select(error => new ApiError(null, error)).ToArray(),
+            new { traceId = HttpContext.TraceIdentifier });
+
+    private ApiResponse<object> Failure(string message, ApiError error) =>
+        new(false, message, null, [error], new { traceId = HttpContext.TraceIdentifier });
 }
-
-public sealed record CreateAccountResponse(
-    Guid Id,
-    string Name,
-    DateTimeOffset CreatedAt,
-    InitialAccountApiKey InitialApiKey);
-
-public sealed record InitialAccountApiKey(
-    Guid Id,
-    string Secret,
-    IReadOnlyList<string> Scopes);

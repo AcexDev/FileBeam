@@ -9,21 +9,35 @@ public sealed class AccountCreationSecretProtector
     private const int TagSize = 16;
     private readonly byte[]? _key;
 
-    public AccountCreationSecretProtector(IConfiguration configuration)
+    public AccountCreationSecretProtector(
+        IConfiguration configuration,
+        ILogger<AccountCreationSecretProtector> logger)
     {
         var encodedKey = configuration["AccountCreation:EncryptionKey"];
         if (string.IsNullOrWhiteSpace(encodedKey))
+        {
+            logger.LogWarning(
+                "Account creation is disabled because AccountCreation:EncryptionKey is not configured.");
             return;
+        }
 
         try
         {
             var key = Convert.FromBase64String(encodedKey);
             if (key.Length == 32)
+            {
                 _key = key;
+                return;
+            }
+
+            logger.LogError(
+                "Account creation is disabled because AccountCreation:EncryptionKey must decode to exactly 32 bytes.");
         }
-        catch (FormatException)
+        catch (FormatException exception)
         {
-            // A missing or malformed key disables account creation, not the whole API.
+            logger.LogError(
+                exception,
+                "Account creation is disabled because AccountCreation:EncryptionKey is not valid base64.");
         }
     }
 

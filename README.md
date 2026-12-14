@@ -13,6 +13,19 @@ FileBeam is a standalone ASP.NET Core API for authenticated file uploads. It sto
 - Rate limiting, structured request logs, and daily rolling log files
 - OpenAPI document and Swagger UI in Development
 
+## Project structure
+
+- `Contracts/` contains HTTP request and response DTOs, grouped by feature.
+- `Controllers/` defines routes and coordinates request handling.
+- `Data/` contains the EF Core database context.
+- `Migrations/` contains PostgreSQL schema changes.
+- `Models/` contains persisted entities.
+- `Responses/` contains the shared API response envelope.
+- `Security/` contains API-key authentication.
+- `Services/` contains Cloudinary, API-key, and encryption services.
+- `Validation/` contains request validators and the MVC filter that runs them before controller actions.
+- `Setup/` contains the one-time bootstrap command.
+
 ## Requirements
 
 - .NET 10 SDK
@@ -149,7 +162,16 @@ JSON responses use this shape:
 }
 ```
 
-Errors set `success` to `false`, put a human-readable summary in `message`, and include details in `errors`. `meta` may contain pagination information and a trace ID. The successful API key delete response is intentionally bodyless (`204`).
+Errors set `success` to `false`, put a human-readable summary in `message`, and include structured field details in `errors`:
+
+```json
+{
+  "field": "name",
+  "message": "Name must contain between 1 and 200 characters."
+}
+```
+
+`field` is `null` for errors that do not belong to a particular input field. `meta` may contain pagination information and a trace ID. The successful API key delete response is intentionally bodyless (`204`).
 
 ## Upload size limits
 
