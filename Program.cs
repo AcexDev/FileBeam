@@ -13,6 +13,7 @@ using Serilog;
 using Serilog.Events;
 
 const long maxUploadRequestBytes = 26L * 1024 * 1024;
+const long maxBatchUploadRequestBytes = 126L * 1024 * 1024;
 
 var isBootstrap = args.Contains("--bootstrap", StringComparer.Ordinal);
 var webArgs = args
@@ -209,6 +210,9 @@ app.UseExceptionHandler(errorApp =>
 {
     errorApp.Run(async context =>
     {
+        if (context.Response.HasStarted)
+            return;
+
         var exception = context.Features
             .Get<Microsoft.AspNetCore.Diagnostics.IExceptionHandlerFeature>()
             ?.Error;
@@ -217,9 +221,12 @@ app.UseExceptionHandler(errorApp =>
             .CreateLogger("UnhandledException");
 
         logger.LogError(exception,
-            "Unhandled request exception. TraceId: {TraceId}",
+            "Unhandled exception processing {Method} {Path}. TraceId: {TraceId}",
+            context.Request.Method,
+            context.Request.Path,
             context.TraceIdentifier);
 
+        context.Response.Clear();
         context.Response.StatusCode = StatusCodes.Status500InternalServerError;
         await context.Response.WriteAsJsonAsync(new ApiResponse<object>(
             false,
@@ -239,13 +246,17 @@ app.UseAuthorization();
 // Run after auth, but before MVC reads multipart form content.
 app.Use(async (context, next) =>
 {
-    var isUploadRequest =
-        HttpMethods.IsPost(context.Request.Method) &&
+    var isUploadRequest = HttpMethods.IsPost(context.Request.Method) &&
         context.Request.Path.Equals("/v1/uploads", StringComparison.OrdinalIgnoreCase);
+    var isBatchUploadRequest = HttpMethods.IsPost(context.Request.Method) &&
+        context.Request.Path.Equals("/v1/uploads/batch", StringComparison.OrdinalIgnoreCase);
+    var requestLimit = isBatchUploadRequest
+        ? maxBatchUploadRequestBytes
+        : maxUploadRequestBytes;
 
-    if (isUploadRequest &&
+    if ((isUploadRequest || isBatchUploadRequest) &&
         context.Request.ContentLength is long contentLength &&
-        contentLength > maxUploadRequestBytes)
+        contentLength > requestLimit)
     {
         var logger = context.RequestServices
             .GetRequiredService<ILoggerFactory>()
@@ -260,7 +271,9 @@ app.Use(async (context, next) =>
             false,
             "The upload request is too large.",
             null,
-            ["The maximum request size is 26 MiB."],
+            [isBatchUploadRequest
+                ? "The maximum batch request size is 126 MiB."
+                : "The maximum request size is 26 MiB."],
             new { traceId = context.TraceIdentifier }));
         return;
     }
