@@ -111,6 +111,9 @@ public sealed class ApiKeyAuthenticationHandler
             new("api_key_id", matchedKey.Id.ToString())
         };
 
+        if (matchedKey.Account.IsBootstrapOwner)
+            claims.Add(new Claim("account_role", "bootstrap_owner"));
+
         claims.AddRange(matchedKey.Scopes.Select(scope => new Claim("scope", scope)));
 
         var identity = new ClaimsIdentity(claims, SchemeName);

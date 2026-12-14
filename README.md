@@ -28,6 +28,12 @@ dotnet user-secrets set "ConnectionStrings:DefaultConnection" "Host=localhost;Po
 dotnet user-secrets set "Cloudinary:CloudName" "YOUR_CLOUD_NAME"
 dotnet user-secrets set "Cloudinary:ApiKey" "YOUR_CLOUDINARY_API_KEY"
 dotnet user-secrets set "Cloudinary:ApiSecret" "YOUR_CLOUDINARY_API_SECRET"
+$rng = [Security.Cryptography.RandomNumberGenerator]::Create()
+$randomBytes = New-Object byte[] 32
+$rng.GetBytes($randomBytes)
+$encryptionKey = [Convert]::ToBase64String($randomBytes)
+$rng.Dispose()
+dotnet user-secrets set "AccountCreation:EncryptionKey" $encryptionKey
 ```
 
 The same values can be provided as environment variables. Render uses double underscores for nested .NET configuration keys:
@@ -38,6 +44,7 @@ The same values can be provided as environment variables. Render uses double und
 | Cloudinary cloud name | `Cloudinary__CloudName` |
 | Cloudinary API key | `Cloudinary__ApiKey` |
 | Cloudinary API secret | `Cloudinary__ApiSecret` |
+| Account-creation idempotency encryption key | `AccountCreation__EncryptionKey` |
 
 Keep Cloudinary credentials and database passwords in User Secrets locally and Render Environment settings in production, not in source control.
 
@@ -90,11 +97,14 @@ Authorization: Bearer upl_live_YOUR_KEY
 
 Keys can grant only scopes permitted by the API's key-management rules. A key's secret is returned once when created; other key endpoints expose metadata, not the full secret.
 
+There is no public signup route. The account created by the one-time bootstrap command is marked as the bootstrap owner and is the only account allowed to create accounts. Its keys inherit that account-level permission; `keys:manage` alone does not grant account-creation rights. Creating an account also creates an initial API key with upload read/write and key-management scopes. The secret appears only in the create-account response, so deliver it securely to the new account owner.
+
 ## Endpoints
 
 | Method | Route | Required scope | Purpose |
 | --- | --- | --- | --- |
 | `GET` | `/v1/auth/whoami` | Any valid key | Show the authenticated account, key ID, and scopes |
+| `POST` | `/v1/accounts` | Bootstrap owner account | Create an account and issue its initial API key |
 | `POST` | `/v1/uploads/preflight` | `uploads:write` | Check file names, media types, and sizes before sending file bytes |
 | `POST` | `/v1/uploads` | `uploads:write` | Upload one multipart file using field name `file` |
 | `POST` | `/v1/uploads/batch` | `uploads:write` | Upload up to five multipart files using repeated `files` fields |
@@ -104,6 +114,19 @@ Keys can grant only scopes permitted by the API's key-management rules. A key's 
 | `POST` | `/v1/api-keys` | `keys:manage` | Create an API key |
 | `PATCH` | `/v1/api-keys/{id}` | `keys:manage` | Update a key label and/or scopes |
 | `DELETE` | `/v1/api-keys/{id}` | `keys:manage` | Revoke a key; success returns `204 No Content` |
+
+Create an account with the bootstrap owner's API key and a unique `Idempotency-Key` (a UUID is suitable):
+
+```http
+POST /v1/accounts
+Authorization: Bearer upl_live_YOUR_BOOTSTRAP_OWNER_KEY
+Idempotency-Key: 6b3724a1-7999-49a0-b316-e8c079f567b3
+Content-Type: application/json
+
+{"name":"Customer account"}
+```
+
+The `201 Created` response contains the account ID and its initial API key. Repeating the same request with the same key and same body replays that response; reusing the key with a different body returns `409 Conflict`. Use a new idempotency key for each new account. The encrypted replay record is retained in PostgreSQL, so configure a stable 32-byte base64 encryption key in User Secrets and Render. Keep that value safe and unchanged across restarts and deployments; losing or rotating it prevents replaying the original API key. Run the `AddBootstrapOwner` EF migration before using this endpoint on an existing database. It marks the earliest existing account as the bootstrap owner.
 
 Call `/v1/uploads/preflight` before transferring files. Send a JSON `files` array with each file's `fileName`, `contentType`, and exact `sizeBytes`. The response reports the applicable limit and whether each file is accepted. It rejects non-video files above 10 MiB and videos above FileBeam's 25 MiB cap, so a client can avoid sending a file that will be rejected. The upload endpoint checks the actual multipart file size again before forwarding it to Cloudinary. Preflight depends on the client supplying accurate metadata; Cloudinary still enforces its own detected resource-type limits.
 

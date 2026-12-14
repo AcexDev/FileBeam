@@ -12,6 +12,9 @@ public sealed class FileBeamDbContext(DbContextOptions<FileBeamDbContext> option
 
     public DbSet<UploadRecord> Uploads => Set<UploadRecord>();
 
+    public DbSet<AccountCreationIdempotency> AccountCreationIdempotencies =>
+        Set<AccountCreationIdempotency>();
+
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         modelBuilder.Entity<Account>(entity =>
@@ -32,6 +35,16 @@ public sealed class FileBeamDbContext(DbContextOptions<FileBeamDbContext> option
                 .HasColumnName("status")
                 .HasMaxLength(30)
                 .IsRequired();
+
+            entity.Property(account => account.IsBootstrapOwner)
+                .HasColumnName("is_bootstrap_owner")
+                .HasDefaultValue(false)
+                .IsRequired();
+
+            entity.HasIndex(account => account.IsBootstrapOwner)
+                .IsUnique()
+                .HasFilter("\"is_bootstrap_owner\" = TRUE")
+                .HasDatabaseName("ux_accounts_single_bootstrap_owner");
 
             entity.Property(account => account.CreatedAt)
                 .HasColumnName("created_at")
@@ -64,6 +77,47 @@ public sealed class FileBeamDbContext(DbContextOptions<FileBeamDbContext> option
                 .WithMany(account => account.ApiKeys)
                 .HasForeignKey(key => key.AccountId)
                 .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<AccountCreationIdempotency>(entity =>
+        {
+            entity.ToTable("account_creation_idempotency");
+            entity.HasKey(record => record.Id);
+
+            entity.Property(record => record.Id).HasColumnName("id").ValueGeneratedNever();
+            entity.Property(record => record.OwnerAccountId).HasColumnName("owner_account_id");
+            entity.Property(record => record.IdempotencyKeyHash)
+                .HasColumnName("idempotency_key_hash")
+                .HasMaxLength(64)
+                .IsRequired();
+            entity.Property(record => record.RequestHash)
+                .HasColumnName("request_hash")
+                .HasMaxLength(64)
+                .IsRequired();
+            entity.Property(record => record.AccountId).HasColumnName("account_id");
+            entity.Property(record => record.ApiKeyId).HasColumnName("api_key_id");
+            entity.Property(record => record.ProtectedApiKey)
+                .HasColumnName("protected_api_key")
+                .HasMaxLength(500)
+                .IsRequired();
+            entity.Property(record => record.CreatedAt).HasColumnName("created_at").IsRequired();
+
+            entity.HasIndex(record => new { record.OwnerAccountId, record.IdempotencyKeyHash })
+                .IsUnique()
+                .HasDatabaseName("ux_account_creation_idempotency_owner_key");
+
+            entity.HasOne<Account>()
+                .WithMany()
+                .HasForeignKey(record => record.OwnerAccountId)
+                .OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne<Account>()
+                .WithMany()
+                .HasForeignKey(record => record.AccountId)
+                .OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne<ApiKey>()
+                .WithMany()
+                .HasForeignKey(record => record.ApiKeyId)
+                .OnDelete(DeleteBehavior.Restrict);
         });
 
         modelBuilder.Entity<UploadRecord>(entity =>
