@@ -8,6 +8,8 @@ public sealed class Account
 
     public string Status { get; set; } = "active";
 
+    public bool IsBootstrapOwner { get; set; }
+
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
 
     public ICollection<ApiKey> ApiKeys { get; set; } = new List<ApiKey>();

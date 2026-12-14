@@ -43,6 +43,7 @@ builder.Services.AddDbContext<FileBeamDbContext>(options =>
     options.UseNpgsql(connectionString));
 
 builder.Services.AddScoped<ApiKeyService>();
+builder.Services.AddSingleton<AccountCreationSecretProtector>();
 
 builder.Services
     .AddAuthentication(options =>
@@ -67,6 +68,10 @@ builder.Services.AddAuthorization(options =>
     options.AddPolicy("ApiKeysManage", policy =>
         policy.RequireAuthenticatedUser()
             .RequireClaim("scope", "keys:manage"));
+
+    options.AddPolicy("BootstrapOwner", policy =>
+        policy.RequireAuthenticatedUser()
+            .RequireClaim("account_role", "bootstrap_owner"));
 });
 
 builder.Services.AddRateLimiter(options =>

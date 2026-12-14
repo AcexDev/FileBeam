@@ -35,7 +35,11 @@ public static class BootstrapCommand
                 "An account already exists. Bootstrap can only run once.");
         }
 
-        var account = new Account { Name = accountName };
+        var account = new Account
+        {
+            Name = accountName,
+            IsBootstrapOwner = true
+        };
         db.Accounts.Add(account);
         await db.SaveChangesAsync();
 
