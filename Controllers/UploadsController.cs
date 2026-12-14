@@ -6,7 +6,6 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
-using System.ComponentModel.DataAnnotations;
 
 namespace FileBeam.Controllers;
 
@@ -30,46 +29,6 @@ public sealed class UploadsController(
         ".mov", ".mp4", ".mpe", ".mpeg", ".mpg", ".mts", ".ogv", ".ts",
         ".vob", ".webm", ".wmv"
     };
-
-    [HttpPost("preflight")]
-    [Authorize(Policy = "UploadsWrite")]
-    [Consumes("application/json")]
-    [ProducesResponseType(typeof(ApiResponse<UploadPreflightResult>), StatusCodes.Status200OK)]
-    [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status400BadRequest)]
-    [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status413PayloadTooLarge)]
-    public IActionResult Preflight([FromBody] UploadPreflightRequest? request)
-    {
-        if (request?.Files is null || request.Files.Count == 0)
-            return BadRequest(Failure("At least one file is required for preflight."));
-        if (request.Files.Count > MaxBatchFiles)
-            return BadRequest(Failure($"Preflight accepts at most {MaxBatchFiles} files."));
-
-        var items = request.Files.Select(file =>
-        {
-            var isVideo = IsVideo(file.FileName, file.ContentType);
-            var maximumBytes = isVideo ? MaxVideoFileBytes : MaxNonVideoFileBytes;
-            return new UploadPreflightItem(
-                NormalizeFileName(file.FileName),
-                file.SizeBytes,
-                isVideo ? "video" : "non-video",
-                maximumBytes,
-                file.SizeBytes > 0 && file.SizeBytes <= maximumBytes);
-        }).ToArray();
-
-        var rejected = items.Where(item => !item.Accepted).ToArray();
-        if (rejected.Length > 0)
-        {
-            var errors = rejected.Select(item => item.SizeBytes <= 0
-                ? $"{item.FileName}: file size must be greater than zero."
-                : $"{item.FileName}: {FormatMiB(item.SizeBytes)} exceeds the {FormatMiB(item.MaximumBytes)} limit for {item.FileCategory} files.")
-                .ToArray();
-            return StatusCode(StatusCodes.Status413PayloadTooLarge,
-                Failure("One or more files exceed the upload size limit.", errors));
-        }
-
-        return Ok(Success("All files passed the upload size preflight.",
-            new UploadPreflightResult(items)));
-    }
 
     [HttpPost]
     [Authorize(Policy = "UploadsWrite")]
@@ -347,21 +306,3 @@ public sealed record BatchUploadResult(
     int Succeeded,
     int Failed,
     IReadOnlyList<BatchUploadItemResult> Results);
-
-public sealed record UploadPreflightRequest(
-    [Required, MinLength(1)] IReadOnlyList<UploadPreflightFile>? Files);
-
-public sealed record UploadPreflightFile(
-    [Required] string FileName,
-    [Required] string ContentType,
-    [Range(1, long.MaxValue)] long SizeBytes);
-
-public sealed record UploadPreflightItem(
-    string FileName,
-    long SizeBytes,
-    string FileCategory,
-    long MaximumBytes,
-    bool Accepted);
-
-public sealed record UploadPreflightResult(
-    IReadOnlyList<UploadPreflightItem> Files);

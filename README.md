@@ -105,7 +105,6 @@ There is no public signup route. The account created by the one-time bootstrap c
 | --- | --- | --- | --- |
 | `GET` | `/v1/auth/whoami` | Any valid key | Show the authenticated account, key ID, and scopes |
 | `POST` | `/v1/accounts` | Bootstrap owner account | Create an account and issue its initial API key |
-| `POST` | `/v1/uploads/preflight` | `uploads:write` | Check file names, media types, and sizes before sending file bytes |
 | `POST` | `/v1/uploads` | `uploads:write` | Upload one multipart file using field name `file` |
 | `POST` | `/v1/uploads/batch` | `uploads:write` | Upload up to five multipart files using repeated `files` fields |
 | `GET` | `/v1/uploads?limit=25&offset=0` | `uploads:read` | List this account's uploads |
@@ -128,16 +127,9 @@ Content-Type: application/json
 
 The `201 Created` response contains the account ID and its initial API key. Repeating the same request with the same key and same body replays that response; reusing the key with a different body returns `409 Conflict`. Use a new idempotency key for each new account. The encrypted replay record is retained in PostgreSQL, so configure a stable 32-byte base64 encryption key in User Secrets and Render. Keep that value safe and unchanged across restarts and deployments; losing or rotating it prevents replaying the original API key. Run the `AddBootstrapOwner` EF migration before using this endpoint on an existing database. It marks the earliest existing account as the bootstrap owner.
 
-Call `/v1/uploads/preflight` before transferring files. Send a JSON `files` array with each file's `fileName`, `contentType`, and exact `sizeBytes`. The response reports the applicable limit and whether each file is accepted. It rejects non-video files above 10 MiB and videos above FileBeam's 25 MiB cap, so a client can avoid sending a file that will be rejected. The upload endpoint checks the actual multipart file size again before forwarding it to Cloudinary. Preflight depends on the client supplying accurate metadata; Cloudinary still enforces its own detected resource-type limits.
-
-Single upload requests use `multipart/form-data` with one file field named `file`. Batch upload requests use repeated file fields named `files` (up to five files), process files sequentially, and return per-file success/failure results. Each non-video file has a 10 MiB limit, each video has a 25 MiB FileBeam limit, and the batch request has a 126 MiB total request limit. For example, preflight a file before sending its multipart body:
+Single upload requests use `multipart/form-data` with one file field named `file`. Batch upload requests use repeated file fields named `files` (up to five files), process files sequentially, and return per-file success/failure results. Each non-video file has a 10 MiB limit, each video has a 25 MiB FileBeam limit, and the batch request has a 126 MiB total request limit. The upload endpoints validate actual multipart file sizes before forwarding files to Cloudinary. For example:
 
 ```powershell
-curl.exe -X POST "http://localhost:5105/v1/uploads/preflight" `
-  -H "Authorization: Bearer upl_live_YOUR_KEY" `
-  -H "Content-Type: application/json" `
-  -d '{"files":[{"fileName":"file.pdf","contentType":"application/pdf","sizeBytes":7340032}]}'
-
 curl.exe -X POST "http://localhost:5105/v1/uploads" `
   -H "Authorization: Bearer upl_live_YOUR_KEY" `
   -F "file=@C:\path\to\file.pdf"
