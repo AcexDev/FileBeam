@@ -67,6 +67,24 @@ public sealed class ApiKeyService(FileBeamDbContext db)
             .ToListAsync(cancellationToken);
     }
 
+    public Task<ApiKeyDetails?> GetAsync(
+        Guid accountId,
+        Guid keyId,
+        CancellationToken cancellationToken = default)
+    {
+        return db.ApiKeys
+            .Where(key => key.AccountId == accountId && key.Id == keyId)
+            .Select(key => new ApiKeyDetails(
+                key.Id,
+                key.Label,
+                key.KeyPrefix,
+                key.Scopes,
+                key.CreatedAt,
+                key.LastUsedAt,
+                key.RevokedAt))
+            .SingleOrDefaultAsync(cancellationToken);
+    }
+
     public async Task<ApiKeyDetails?> UpdateAsync(
         Guid accountId,
         Guid keyId,

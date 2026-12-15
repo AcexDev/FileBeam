@@ -4,15 +4,7 @@ using CloudinaryAccount = CloudinaryDotNet.Account;
 
 namespace FileBeam.Services;
 
-public sealed record StoredCloudinaryAsset(
-    string AssetId,
-    string PublicId,
-    string SecureUrl,
-    string ResourceType,
-    string? Format,
-    long Bytes);
-
-public sealed class CloudinaryStorage
+public sealed class CloudinaryStorage : IFileStorage
 {
     private readonly Cloudinary _cloudinary;
 
@@ -35,7 +27,7 @@ public sealed class CloudinaryStorage
         _cloudinary.Api.Secure = true;
     }
 
-    public async Task<StoredCloudinaryAsset> UploadAsync(
+    public async Task<StoredFile> UploadAsync(
         IFormFile file,
         Guid accountId,
         CancellationToken cancellationToken)
@@ -58,10 +50,11 @@ public sealed class CloudinaryStorage
             var isFileSizeLimit = errorMessage.Contains(
                 "File size too large",
                 StringComparison.OrdinalIgnoreCase);
-            throw new CloudinaryUploadException(errorMessage, isFileSizeLimit);
+            throw new FileStorageException(errorMessage, isFileSizeLimit);
         }
 
-        return new StoredCloudinaryAsset(
+        return new StoredFile(
+            "cloudinary",
             result.AssetId,
             result.PublicId,
             result.SecureUrl?.ToString() ?? string.Empty,
@@ -69,11 +62,4 @@ public sealed class CloudinaryStorage
             result.Format,
             result.Bytes);
     }
-}
-
-public sealed class CloudinaryUploadException(
-    string message,
-    bool isFileSizeLimit = false) : Exception(message)
-{
-    public bool IsFileSizeLimit { get; } = isFileSizeLimit;
 }

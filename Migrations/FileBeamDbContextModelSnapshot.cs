@@ -190,17 +190,17 @@ namespace FileBeam.Migrations
                         .HasColumnType("bigint")
                         .HasColumnName("bytes");
 
-                    b.Property<string>("CloudinaryAssetId")
+                    b.Property<string>("StorageObjectId")
                         .IsRequired()
                         .HasMaxLength(200)
                         .HasColumnType("character varying(200)")
-                        .HasColumnName("cloudinary_asset_id");
+                        .HasColumnName("storage_object_id");
 
-                    b.Property<string>("CloudinaryPublicId")
+                    b.Property<string>("StorageKey")
                         .IsRequired()
                         .HasMaxLength(500)
                         .HasColumnType("character varying(500)")
-                        .HasColumnName("cloudinary_public_id");
+                        .HasColumnName("storage_key");
 
                     b.Property<string>("ContentType")
                         .HasMaxLength(200)
@@ -228,19 +228,25 @@ namespace FileBeam.Migrations
                         .HasColumnType("character varying(30)")
                         .HasColumnName("resource_type");
 
-                    b.Property<string>("SecureUrl")
+                    b.Property<string>("StorageProvider")
+                        .IsRequired()
+                        .HasMaxLength(50)
+                        .HasColumnType("character varying(50)")
+                        .HasColumnName("storage_provider");
+
+                    b.Property<string>("Url")
                         .IsRequired()
                         .HasMaxLength(2000)
                         .HasColumnType("character varying(2000)")
-                        .HasColumnName("secure_url");
+                        .HasColumnName("url");
 
                     b.HasKey("Id");
 
                     b.HasIndex("ApiKeyId");
 
-                    b.HasIndex("CloudinaryAssetId")
+                    b.HasIndex("StorageProvider", "StorageObjectId")
                         .IsUnique()
-                        .HasDatabaseName("ux_uploads_cloudinary_asset_id");
+                        .HasDatabaseName("ux_uploads_storage_provider_object_id");
 
                     b.HasIndex("AccountId", "CreatedAt")
                         .HasDatabaseName("ix_uploads_account_created_at");
