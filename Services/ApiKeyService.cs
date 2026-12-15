@@ -11,7 +11,7 @@ public sealed record IssuedApiKey(Guid Id, string Secret);
 public sealed record CreateApiKeyData(string Label, string[] Scopes);
 public sealed record UpdateApiKeyData(string? Label, string[]? Scopes);
 
-public sealed record ApiKeySummary(
+public sealed record ApiKeyDetails(
     Guid Id,
     string Label,
     string Prefix,
@@ -49,14 +49,14 @@ public sealed class ApiKeyService(FileBeamDbContext db)
         return new IssuedApiKey(apiKey.Id, secret);
     }
 
-    public async Task<IReadOnlyList<ApiKeySummary>> ListAsync(
+    public async Task<IReadOnlyList<ApiKeyDetails>> ListAsync(
         Guid accountId,
         CancellationToken cancellationToken = default)
     {
         return await db.ApiKeys
             .Where(key => key.AccountId == accountId)
             .OrderByDescending(key => key.CreatedAt)
-            .Select(key => new ApiKeySummary(
+            .Select(key => new ApiKeyDetails(
                 key.Id,
                 key.Label,
                 key.KeyPrefix,
@@ -67,7 +67,7 @@ public sealed class ApiKeyService(FileBeamDbContext db)
             .ToListAsync(cancellationToken);
     }
 
-    public async Task<ApiKeySummary?> UpdateAsync(
+    public async Task<ApiKeyDetails?> UpdateAsync(
         Guid accountId,
         Guid keyId,
         UpdateApiKeyData data,
@@ -98,7 +98,7 @@ public sealed class ApiKeyService(FileBeamDbContext db)
 
         await db.SaveChangesAsync(cancellationToken);
         
-        return new ApiKeySummary(
+        return new ApiKeyDetails(
             apiKey.Id,
             apiKey.Label,
             apiKey.KeyPrefix,

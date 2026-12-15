@@ -1,12 +1,12 @@
 using System.Threading.RateLimiting;
 using System.Text.Json.Nodes;
 using FileBeam.Data;
-using FileBeam.Models;
+using FileBeam.Responses;
 using FileBeam.Security;
 using FileBeam.Services;
 using FileBeam.Setup;
+using FileBeam.Validation;
 using Microsoft.AspNetCore.Authentication;
-using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
 using Serilog;
@@ -102,25 +102,7 @@ builder.Services.AddRateLimiter(options =>
 });
 
 builder.Services.AddControllers();
-builder.Services.Configure<ApiBehaviorOptions>(options =>
-{
-    options.InvalidModelStateResponseFactory = context =>
-    {
-        var errors = context.ModelState
-            .SelectMany(entry => entry.Value?.Errors ?? [])
-            .Select(error => string.IsNullOrWhiteSpace(error.ErrorMessage)
-                ? "The submitted value is invalid."
-                : error.ErrorMessage)
-            .ToArray();
-
-        return new BadRequestObjectResult(new ApiResponse<object>(
-            false,
-            "Validation failed.",
-            null,
-            errors,
-            new { traceId = context.HttpContext.TraceIdentifier }));
-    };
-});
+builder.Services.AddApiValidation();
 
 builder.Services.AddOpenApi(options =>
 {
@@ -277,8 +259,8 @@ app.Use(async (context, next) =>
             "The upload request is too large.",
             null,
             [isBatchUploadRequest
-                ? "The maximum batch request size is 126 MiB."
-                : "The maximum request size is 26 MiB."],
+                ? new ApiError("files", "The maximum batch request size is 126 MiB.")
+                : new ApiError("file", "The maximum request size is 26 MiB.")],
             new { traceId = context.TraceIdentifier }));
         return;
     }
@@ -292,17 +274,17 @@ app.UseStatusCodePages(async statusContext =>
     var (message, errors) = context.Response.StatusCode switch
     {
         StatusCodes.Status401Unauthorized =>
-            ("Authentication is required.", Array.Empty<string>()),
+            ("Authentication is required.", Array.Empty<ApiError>()),
         StatusCodes.Status403Forbidden =>
-            ("You are not authorized to perform this action.", Array.Empty<string>()),
+            ("You are not authorized to perform this action.", Array.Empty<ApiError>()),
         StatusCodes.Status404NotFound =>
-            ("The requested resource was not found.", Array.Empty<string>()),
+            ("The requested resource was not found.", Array.Empty<ApiError>()),
         StatusCodes.Status429TooManyRequests =>
-            ("Too many requests. Please try again later.", Array.Empty<string>()),
+            ("Too many requests. Please try again later.", Array.Empty<ApiError>()),
         StatusCodes.Status413PayloadTooLarge =>
-            ("The upload request is too large.", new[] { "The maximum request size is 26 MiB." }),
+            ("The upload request is too large.", new[] { new ApiError("file", "The maximum request size is 26 MiB.") }),
         _ =>
-            ("The request could not be completed.", Array.Empty<string>())
+            ("The request could not be completed.", Array.Empty<ApiError>())
     };
 
     await context.Response.WriteAsJsonAsync(new ApiResponse<object>(

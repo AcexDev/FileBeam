@@ -4,6 +4,7 @@ using System.Security.Cryptography;
 using System.Text;
 using FileBeam.Data;
 using FileBeam.Models;
+using FileBeam.Responses;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
