@@ -27,8 +27,7 @@ logs/
 TestResults/
 coverage/
 
-# Uploads and local data
-uploads/
+local data
 *.db
 *.sqlite
 
