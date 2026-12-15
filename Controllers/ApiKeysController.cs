@@ -26,6 +26,19 @@ public sealed class ApiKeysController(ApiKeyService apiKeyService) : ControllerB
             keys.Select(ToResponse).ToArray()));
     }
 
+    [HttpGet("{id:guid}")]
+    [ProducesResponseType(typeof(ApiResponse<ApiKeyResponse>), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> Get(Guid id, CancellationToken cancellationToken)
+    {
+        var key = await apiKeyService.GetAsync(GetAccountId(), id, cancellationToken);
+        return key is null
+            ? NotFound(Failure("The API key was not found."))
+            : Ok(OkResponse("API key retrieved successfully.", ToResponse(key)));
+    }
+
     [HttpPost]
     [ProducesResponseType(typeof(ApiResponse<CreateApiKeyResponse>), StatusCodes.Status201Created)]
     [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status400BadRequest)]

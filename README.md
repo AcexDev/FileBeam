@@ -123,6 +123,7 @@ There is no public signup route. The account created by the one-time bootstrap c
 | `GET` | `/v1/uploads?limit=25&offset=0` | `uploads:read` | List this account's uploads |
 | `GET` | `/v1/uploads/{id}` | `uploads:read` | Retrieve one of this account's uploads |
 | `GET` | `/v1/api-keys` | `keys:manage` | List key metadata |
+| `GET` | `/v1/api-keys/{id}` | `keys:manage` | Retrieve one key's metadata |
 | `POST` | `/v1/api-keys` | `keys:manage` | Create an API key |
 | `PATCH` | `/v1/api-keys/{id}` | `keys:manage` | Update a key label and/or scopes |
 | `DELETE` | `/v1/api-keys/{id}` | `keys:manage` | Revoke a key; success returns `204 No Content` |
