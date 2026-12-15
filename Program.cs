@@ -349,5 +349,17 @@ app.UseStatusCodePages(async statusContext =>
         new { traceId = context.TraceIdentifier }));
 });
 
+app.MapGet("/health", (HttpContext context) =>
+        Results.Ok(new ApiResponse<object>(
+            true,
+            "Service is healthy.",
+            new { status = "healthy" },
+            [],
+            new { traceId = context.TraceIdentifier })))
+    .AllowAnonymous()
+    .WithName("Health")
+    .WithTags("Health")
+    .Produces<ApiResponse<object>>(StatusCodes.Status200OK);
+
 app.MapControllers();
 await app.RunAsync();

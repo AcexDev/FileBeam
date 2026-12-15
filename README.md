@@ -1,46 +1,49 @@
 # FileBeam
 
-FileBeam is a standalone ASP.NET Core API for authenticated file uploads. It stores uploaded files in Cloudinary, records file metadata and ownership in PostgreSQL, and returns a URL for accessing each stored asset.
+FileBeam is an ASP.NET Core 10 API for account-scoped file uploads. It authenticates requests with API keys, stores account and upload metadata in PostgreSQL, and stores file objects through an `IFileStorage` adapter. Cloudinary is the current storage adapter.
 
 ## Features
 
-- API key authentication using `Bearer upl_live_...` keys
-- Per-key scopes for upload read/write and API key management
-- Cloudinary-backed uploads and PostgreSQL upload history
-- API key creation, listing, updating, and revocation
-- Per-account upload listing and detail lookup
-- Consistent JSON response envelope
-- Rate limiting, structured request logs, and daily rolling log files
-- OpenAPI document and Swagger UI in Development
+- Bearer API-key authentication with per-key scopes
+- Account creation restricted to the bootstrap owner
+- API-key creation, listing, detail lookup, updates, and revocation
+- Single and batch file uploads, with per-account upload history
+- Idempotent account creation with encrypted API-key replay
+- A consistent JSON response envelope
+- Request rate limiting and structured logs
+- Development-only OpenAPI JSON and Swagger UI
+- Anonymous `/health` liveness endpoint
 
-## Project structure
+## Project layout
 
-- `Contracts/` contains HTTP request and response DTOs, grouped by feature.
-- `Controllers/` defines routes and coordinates request handling.
+- `Contracts/` contains HTTP request and response types.
+- `Controllers/` contains the API endpoints.
 - `Data/` contains the EF Core database context.
 - `Migrations/` contains PostgreSQL schema changes.
 - `Models/` contains persisted entities.
-- `Responses/` contains the shared API response envelope.
+- `Responses/` contains the shared response envelope and error type.
 - `Security/` contains API-key authentication.
-- `Services/` contains file-storage, API-key, and encryption services. `IFileStorage` isolates provider-specific upload handling; Cloudinary is the current adapter.
-- `Validation/` contains request validators and the MVC filter that runs them before controller actions.
+- `Services/IFileStorage.cs` defines the storage contract; `Services/CloudinaryStorage.cs` implements it.
+- `Services/` also contains API-key and account-creation secret-protection services.
 - `Setup/` contains the one-time bootstrap command.
+- `Validation/` contains request validators and the MVC validation filter.
 
 ## Requirements
 
 - .NET 10 SDK
-- PostgreSQL for local development, or a PostgreSQL connection string such as Neon
-- Cloudinary product environment credentials
+- PostgreSQL
+- Cloudinary credentials for the current storage adapter
 
 ## Configuration
 
-Do not commit credentials. For local development, use .NET User Secrets from the project directory:
+Keep credentials out of source control. For local development, set them with .NET User Secrets from the project directory:
 
 ```powershell
 dotnet user-secrets set "ConnectionStrings:DefaultConnection" "Host=localhost;Port=5432;Database=filebeam_dev;Username=postgres;Password=YOUR_PASSWORD"
 dotnet user-secrets set "Cloudinary:CloudName" "YOUR_CLOUD_NAME"
 dotnet user-secrets set "Cloudinary:ApiKey" "YOUR_CLOUDINARY_API_KEY"
 dotnet user-secrets set "Cloudinary:ApiSecret" "YOUR_CLOUDINARY_API_SECRET"
+
 $rng = [Security.Cryptography.RandomNumberGenerator]::Create()
 $randomBytes = New-Object byte[] 32
 $rng.GetBytes($randomBytes)
@@ -49,7 +52,9 @@ $rng.Dispose()
 dotnet user-secrets set "AccountCreation:EncryptionKey" $encryptionKey
 ```
 
-The same values can be provided as environment variables. Render uses double underscores for nested .NET configuration keys:
+`AccountCreation:EncryptionKey` must be Base64 that decodes to exactly 32 bytes. Keep it stable and backed up: previously stored idempotency responses cannot be decrypted if the key is lost or changed.
+
+These settings can also be supplied through environment variables. Nested keys use double underscores:
 
 | Setting | Environment variable |
 | --- | --- |
@@ -57,9 +62,9 @@ The same values can be provided as environment variables. Render uses double und
 | Cloudinary cloud name | `Cloudinary__CloudName` |
 | Cloudinary API key | `Cloudinary__ApiKey` |
 | Cloudinary API secret | `Cloudinary__ApiSecret` |
-| Account-creation idempotency encryption key | `AccountCreation__EncryptionKey` |
+| Account-creation encryption key | `AccountCreation__EncryptionKey` |
 
-Keep Cloudinary credentials and database passwords in User Secrets locally and Render Environment settings in production, not in source control.
+The active storage adapter is registered in `Program.cs`. `IFileStorage` separates upload handling from the provider implementation; provider-specific credentials and configuration belong to the adapter.
 
 ## Run locally
 
@@ -68,7 +73,7 @@ dotnet restore
 dotnet run
 ```
 
-The HTTP launch profile listens at `http://localhost:5105`. To run with the HTTPS profile, use:
+The HTTP launch profile listens at `http://localhost:5105`. Run the HTTPS profile with:
 
 ```powershell
 dotnet run --launch-profile https
@@ -76,59 +81,62 @@ dotnet run --launch-profile https
 
 ### Swagger and OpenAPI
 
-When the environment is `Development`, Swagger UI is available at:
+In the Development environment, Swagger UI is at `http://localhost:5105/swagger` and the OpenAPI JSON is at `/openapi/v1.json`. Swagger UI includes a bearer authorization control for protected endpoints. Paste the API key itself; Swagger adds the `Bearer` prefix.
 
-```text
-http://localhost:5105/swagger
-```
+Both documentation routes are disabled outside Development by the environment check in `Program.cs`.
 
-The OpenAPI JSON document is at `/openapi/v1.json`. Swagger UI is disabled in Production by default.
+## Initialize the database and bootstrap account
 
-## Initialize the database and first account
-
-The bootstrap command applies EF Core migrations, prompts for an initial account name, and creates the initial API key with `uploads:read`, `uploads:write`, and `keys:manage` scopes. Run it once against the configured database:
+Run the bootstrap command once against the configured database:
 
 ```powershell
 dotnet run -- --bootstrap
 ```
 
-Save the displayed API key securely. Its secret is only displayed at creation and cannot be recovered later. Bootstrap refuses to create another account if one already exists.
+The command applies pending EF Core migrations, prompts for the first account name, and creates its initial API key with `uploads:read`, `uploads:write`, and `keys:manage`. Save the displayed key securely; its secret is shown only at creation. Bootstrap refuses to create another initial account if one already exists.
+
+For an existing deployment, apply pending migrations before deploying code that depends on the new schema. The bootstrap command is not a routine deployment command and must not be run again after the first account is created.
 
 ## Authentication and scopes
 
-Send API keys in the Authorization header:
+Send an API key in the `Authorization` header:
 
 ```http
 Authorization: Bearer upl_live_YOUR_KEY
 ```
 
-| Scope | Allows |
+| Scope | Purpose |
 | --- | --- |
 | `uploads:write` | Upload files |
-| `uploads:read` | List and retrieve the account's uploads |
-| `keys:manage` | Create, list, update, and revoke API keys |
+| `uploads:read` | List and retrieve uploads belonging to the account |
+| `keys:manage` | Create, list, inspect, update, and revoke API keys |
 
-Keys can grant only scopes permitted by the API's key-management rules. A key's secret is returned once when created; other key endpoints expose metadata, not the full secret.
+Keys created through `POST /v1/api-keys` may only have `uploads:read` and `uploads:write`. They cannot grant `keys:manage`; key-management access is provisioned on the bootstrap key and on the initial key issued during account creation. A caller can grant only upload scopes that its own key has.
 
-There is no public signup route. The account created by the one-time bootstrap command is marked as the bootstrap owner and is the only account allowed to create accounts. Its keys inherit that account-level permission; `keys:manage` alone does not grant account-creation rights. Creating an account also creates an initial API key with upload read/write and key-management scopes. The secret appears only in the create-account response, so deliver it securely to the new account owner.
+There is no public signup route. Only the bootstrap owner can create accounts. The initial key returned for a new account includes upload and key-management scopes, but account creation also requires the bootstrap-owner claim; `keys:manage` alone does not grant that account-level permission.
 
 ## Endpoints
 
-| Method | Route | Required scope | Purpose |
+| Method | Route | Access | Purpose |
 | --- | --- | --- | --- |
-| `GET` | `/v1/auth/whoami` | Any valid key | Show the authenticated account, key ID, and scopes |
-| `POST` | `/v1/accounts` | Bootstrap owner account | Create an account and issue its initial API key |
-| `POST` | `/v1/uploads` | `uploads:write` | Upload one multipart file using field name `file` |
-| `POST` | `/v1/uploads/batch` | `uploads:write` | Upload up to five multipart files using repeated `files` fields |
+| `GET` | `/health` | Public | Liveness response; does not check database or storage dependencies |
+| `GET` | `/v1/auth/whoami` | Any valid key | Return account ID, key ID, and scopes |
+| `POST` | `/v1/accounts` | Bootstrap owner | Create an account and issue its initial API key |
+| `POST` | `/v1/uploads` | `uploads:write` | Upload one multipart file in the `file` field |
+| `POST` | `/v1/uploads/batch` | `uploads:write` | Upload up to five files in repeated `files` fields |
 | `GET` | `/v1/uploads?limit=25&offset=0` | `uploads:read` | List this account's uploads |
 | `GET` | `/v1/uploads/{id}` | `uploads:read` | Retrieve one of this account's uploads |
 | `GET` | `/v1/api-keys` | `keys:manage` | List key metadata |
 | `GET` | `/v1/api-keys/{id}` | `keys:manage` | Retrieve one key's metadata |
-| `POST` | `/v1/api-keys` | `keys:manage` | Create an API key |
-| `PATCH` | `/v1/api-keys/{id}` | `keys:manage` | Update a key label and/or scopes |
-| `DELETE` | `/v1/api-keys/{id}` | `keys:manage` | Revoke a key; success returns `204 No Content` |
+| `POST` | `/v1/api-keys` | `keys:manage` | Create a key with allowed upload scopes |
+| `PATCH` | `/v1/api-keys/{id}` | `keys:manage` | Update a key's label and/or scopes |
+| `DELETE` | `/v1/api-keys/{id}` | `keys:manage` | Revoke a key; returns `204 No Content` on success |
 
-Create an account with the bootstrap owner's API key and a unique `Idempotency-Key` (a UUID is suitable):
+Upload and key-management queries are scoped to the authenticated account. A key ID belonging to another account is treated as not found.
+
+### Create an account
+
+Use the bootstrap owner's key and a unique `Idempotency-Key` value (a UUID is suitable):
 
 ```http
 POST /v1/accounts
@@ -139,9 +147,37 @@ Content-Type: application/json
 {"name":"Customer account"}
 ```
 
-The `201 Created` response contains the account ID and its initial API key. Repeating the same request with the same key and same body replays that response; reusing the key with a different body returns `409 Conflict`. Use a new idempotency key for each new account. The encrypted replay record is retained in PostgreSQL, so configure a stable 32-byte base64 encryption key in User Secrets and Render. Keep that value safe and unchanged across restarts and deployments; losing or rotating it prevents replaying the original API key. Run the `AddBootstrapOwner` EF migration before using this endpoint on an existing database. It marks the earliest existing account as the bootstrap owner.
+The `201 Created` response includes the account ID and its initial API key. Retrying the same request with the same idempotency key and body replays that response. Reusing the key with a different body returns `409 Conflict`. Use a new idempotency key for every new account. The original key is encrypted in PostgreSQL for replay; keep the configured encryption key stable.
 
-Single upload requests use `multipart/form-data` with one file field named `file`. Batch upload requests use repeated file fields named `files` (up to five files), process files sequentially, and return per-file success/failure results. Each non-video file has a 10 MiB limit, each video has a 25 MiB FileBeam limit, and the batch request has a 126 MiB total request limit. The upload endpoints validate actual multipart file sizes before forwarding files to Cloudinary. For example:
+### Create an API key
+
+The caller needs `keys:manage`. New keys can receive only upload scopes, and only scopes the caller already has:
+
+```json
+{
+  "label": "Read-only uploads key",
+  "scopes": ["uploads:read"]
+}
+```
+
+The full secret appears only in the successful creation response. List, detail, and update endpoints return metadata and the key prefix, not the secret.
+
+## Upload behavior and limits
+
+Uploads use `multipart/form-data`. The single-upload field is `file`; batch uploads use repeated `files` fields. Batch uploads accept at most five files, process them sequentially, and return a result for each file, including per-file failures.
+
+FileBeam's current limits are:
+
+| Limit | Maximum |
+| --- | ---: |
+| Non-video file | 10 MiB |
+| Video file | 25 MiB |
+| Single multipart request | 26 MiB |
+| Batch multipart request | 126 MiB |
+
+The multipart request caps include form boundaries and headers. The configured storage provider may impose additional limits. The current upload flow sends file bytes through FileBeam; the storage adapter uploads them to the provider, then FileBeam records ownership and file metadata in PostgreSQL. This is not a resumable or direct-to-storage upload flow.
+
+Example single upload:
 
 ```powershell
 curl.exe -X POST "http://localhost:5105/v1/uploads" `
@@ -149,9 +185,9 @@ curl.exe -X POST "http://localhost:5105/v1/uploads" `
   -F "file=@C:\path\to\file.pdf"
 ```
 
-### Response envelope
+## Responses
 
-JSON responses use this shape:
+JSON endpoints use a shared envelope:
 
 ```json
 {
@@ -159,52 +195,45 @@ JSON responses use this shape:
   "message": "File uploaded successfully.",
   "data": {},
   "errors": [],
-  "meta": null
+  "meta": { "traceId": "..." }
 }
 ```
 
-Errors set `success` to `false`, put a human-readable summary in `message`, and include structured field details in `errors`:
+Errors set `success` to `false` and include a summary in `message` plus any field-specific details in `errors`:
 
 ```json
 {
-  "field": "name",
-  "message": "Name must contain between 1 and 200 characters."
+  "success": false,
+  "message": "Validation failed.",
+  "data": null,
+  "errors": [
+    { "field": "scopes", "message": "One or more scopes are not supported." }
+  ],
+  "meta": { "traceId": "..." }
 }
 ```
 
-`field` is `null` for errors that do not belong to a particular input field. `meta` may contain pagination information and a trace ID. The successful API key delete response is intentionally bodyless (`204`).
+The successful key-revocation response is bodyless (`204 No Content`).
 
-## Upload size limits
+## Storage and database
 
-FileBeam allows non-video files up to 10 MiB and video files up to 25 MiB. A complete single multipart request is limited to 26 MiB, including boundaries and headers. A batch request is limited to 126 MiB. Cloudinary account limits also apply; the Cloudinary Free plan currently lists 10 MB maximum image/raw assets and 100 MB maximum video assets. These are separate Cloudinary plan limits. Chunking does not bypass them.
+`IFileStorage` defines the provider-facing upload operation, and `CloudinaryStorage` is the current implementation. Upload records store a provider name, provider object ID, storage key, URL, and file metadata. This lets a future storage adapter use the same controller flow and provider-neutral record fields.
 
-Uploads use the server-mediated endpoint: the client sends file bytes to FileBeam, which uploads them to Cloudinary and records metadata in PostgreSQL. Batch requests process up to five files sequentially and report results per file.
-## Logging
+PostgreSQL stores accounts, API keys, upload metadata, and encrypted account-creation idempotency records. API-key rows contain a hash and prefix, not the plaintext secret. The idempotency record separately keeps an encrypted copy of the initial key so a retry can replay the original account-creation response. Uploaded file bytes live in the configured storage provider.
 
-FileBeam uses Serilog to write structured logs to both standard output and daily files under `logs/` (`filebeam-YYYYMMDD.log`). The local file sink retains 14 files. Request logs include method, path, status, elapsed time, and trace ID; credentials, headers, and request bodies should not be logged.
+## Health endpoint
 
-### Render logs
+`GET /health` is public and returns HTTP 200 with `status: "healthy"` while the app is responding. It is a liveness check only; it does not verify PostgreSQL or the storage provider.
 
-No additional Render logging SDK is needed: Render captures the service's standard output and standard error. The Serilog console sink is already configured, so logs appear in the service's **Logs** view in the Render Dashboard. Render's current log retention is 7 days for Hobby, 14 days for Pro, and 30 days for Scale/Enterprise workspaces. For longer retention or alerting, configure a log stream in Render's service settings to a supported external logging provider.
+## Logging and rate limiting
 
-The daily files written under `logs/` are useful locally, but Render's filesystem is ephemeral by default, so those files do not survive a redeploy or restart. Free Render web services cannot attach a persistent disk. A paid service can use a disk mounted at a path such as `/var/data`; to persist files there, make the log path configurable and point it at that mount. For most production setups, Render's built-in logs or an external log stream are preferable to keeping application logs on the service disk.
+Serilog writes structured logs to standard output and daily files under `logs/` (`filebeam-YYYYMMDD.log`), retaining 14 local files. Request summaries include method, path, status, elapsed time, and trace ID. Authorization headers and request bodies are not logged.
 
-## Deploy on Render
+Controller API routes use a fixed-window rate limit of 60 requests per minute. Requests over the limit receive `429 Too Many Requests`. The public health route is not covered by the controller rate-limit policy.
 
-1. Push this repository to GitHub and create a Render Web Service from the repository.
-2. Use the included Dockerfile as the service's runtime configuration.
-3. Set the environment variables listed above in the service's Environment settings.
-4. Set the Render service region near the Neon database region to reduce database latency.
-5. Ensure `ASPNETCORE_ENVIRONMENT` is `Production` (or leave it unset, since Production is the default outside local launch profiles).
-6. Deploy. Render routes traffic to the port configured by the Dockerfile (`10000`).
-7. Run the bootstrap command once against the production database, using the same environment variables. Use a one-off job/shell or a controlled local command configured with production secrets; do not put the API key in deployment logs or source control.
-8. Verify `/v1/auth/whoami` with an HTTPS URL and the full API key, including its `upl_live_` prefix.
+## Docker and deployment
 
-Apply future EF Core migrations as a deliberate deployment step before serving code that depends on the new schema. Do not run the bootstrap command again after the first account is created.
-
-## Docker
-
-Build and run the container locally:
+Build and run locally:
 
 ```powershell
 docker build -t filebeam .
@@ -213,7 +242,12 @@ docker run --rm -p 10000:10000 `
   -e Cloudinary__CloudName="YOUR_CLOUD_NAME" `
   -e Cloudinary__ApiKey="YOUR_CLOUDINARY_API_KEY" `
   -e Cloudinary__ApiSecret="YOUR_CLOUDINARY_API_SECRET" `
+  -e AccountCreation__EncryptionKey="YOUR_BASE64_32_BYTE_KEY" `
   filebeam
 ```
 
 The container listens on port `10000`. Do not bake secrets into the image.
+
+For Render, create a Web Service from the repository, use the included Dockerfile, and set the environment variables above in the service settings. The app uses the port configured by the Dockerfile. Set `ASPNETCORE_ENVIRONMENT=Production` (or leave it unset outside local launch profiles); Swagger and OpenAPI routes are then disabled. Render captures standard output, while local rolling log files on an ephemeral service filesystem do not persist through restarts or deploys.
+
+Apply pending EF Core migrations as a deployment step before serving code that needs the changed schema. For a new database, the one-time bootstrap command applies migrations before creating the first account.
