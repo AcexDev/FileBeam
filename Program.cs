@@ -9,6 +9,7 @@ using FileBeam.Validation;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.OpenApi;
 using Serilog;
 using Serilog.Events;
 
@@ -106,8 +107,34 @@ builder.Services.AddApiValidation();
 
 builder.Services.AddOpenApi(options =>
 {
-    options.AddOperationTransformer((operation, _, _) =>
+    options.AddOperationTransformer((operation, context, _) =>
     {
+        if (string.Equals(context.Description.HttpMethod, "POST", StringComparison.OrdinalIgnoreCase) &&
+            string.Equals(context.Description.RelativePath?.Trim('/'), "v1/uploads/batch", StringComparison.OrdinalIgnoreCase) &&
+            operation.RequestBody?.Content is { } requestContent &&
+            requestContent.TryGetValue("multipart/form-data", out var multipartBody))
+        {
+            multipartBody.Schema = new OpenApiSchema
+            {
+                Type = JsonSchemaType.Object,
+                Properties = new Dictionary<string, IOpenApiSchema>
+                {
+                    ["files"] = new OpenApiSchema
+                    {
+                        Type = JsonSchemaType.Array,
+                        Description = "Select up to five files.",
+                        MaxItems = 5,
+                        Items = new OpenApiSchema
+                        {
+                            Type = JsonSchemaType.String,
+                            Format = "binary"
+                        }
+                    }
+                },
+                Required = new HashSet<string>(["files"])
+            };
+        }
+
         if (operation.Responses is null)
             return Task.CompletedTask;
 
@@ -147,7 +174,7 @@ builder.Services.AddOpenApi(options =>
         return Task.CompletedTask;
     });
 });
-builder.Services.AddSingleton<CloudinaryStorage>();
+builder.Services.AddSingleton<IFileStorage, CloudinaryStorage>();
 
 var app = builder.Build();
 

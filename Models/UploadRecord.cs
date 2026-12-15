@@ -12,11 +12,13 @@ public sealed class UploadRecord
 
     public ApiKey? ApiKey { get; set; }
 
-    public string CloudinaryAssetId { get; set; } = string.Empty;
+    public string StorageProvider { get; set; } = string.Empty;
 
-    public string CloudinaryPublicId { get; set; } = string.Empty;
+    public string StorageObjectId { get; set; } = string.Empty;
 
-    public string SecureUrl { get; set; } = string.Empty;
+    public string StorageKey { get; set; } = string.Empty;
+
+    public string Url { get; set; } = string.Empty;
 
     public string OriginalFileName { get; set; } = string.Empty;
 

@@ -16,7 +16,7 @@ namespace FileBeam.Controllers;
 [EnableRateLimiting("api")]
 public sealed class UploadsController(
     FileBeamDbContext db,
-    CloudinaryStorage cloudinary,
+    IFileStorage fileStorage,
     ILogger<UploadsController> logger) : ControllerBase
 {
     private const long MaxNonVideoFileBytes = 10 * 1024 * 1024;
@@ -42,7 +42,7 @@ public sealed class UploadsController(
     [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status413PayloadTooLarge)]
     [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status502BadGateway)]
     public async Task<IActionResult> Upload(
-        [FromForm] IFormFile? file,
+        IFormFile? file,
         CancellationToken cancellationToken)
     {
         if (file is null)
@@ -72,20 +72,20 @@ public sealed class UploadsController(
         {
             upload = await UploadOneAsync(file, accountId, apiKeyId, cancellationToken);
         }
-        catch (CloudinaryUploadException exception)
+        catch (FileStorageException exception)
         {
             logger.LogWarning(
                 exception,
-                "Cloudinary rejected upload for account {AccountId}, size {FileSize}. TraceId: {TraceId}",
+                "File storage rejected upload for account {AccountId}, size {FileSize}. TraceId: {TraceId}",
                 accountId,
                 file.Length,
                 HttpContext.TraceIdentifier);
 
             return exception.IsFileSizeLimit
                 ? StatusCode(StatusCodes.Status413PayloadTooLarge,
-                    Failure("Cloudinary's file-size limit was exceeded.", exception.Message))
+                    Failure("The storage provider's file-size limit was exceeded.", exception.Message))
                 : StatusCode(StatusCodes.Status502BadGateway,
-                    Failure("Cloudinary could not store the file."));
+                    Failure("The storage provider could not store the file."));
         }
 
         return CreatedAtAction(
@@ -103,7 +103,7 @@ public sealed class UploadsController(
     [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status400BadRequest)]
     [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status413PayloadTooLarge)]
     public async Task<IActionResult> UploadBatch(
-        [FromForm] List<IFormFile>? files,
+        List<IFormFile>? files,
         CancellationToken cancellationToken)
     {
         if (files is null || files.Count == 0)
@@ -140,16 +140,16 @@ public sealed class UploadsController(
                 results.Add(new BatchUploadItemResult(
                     upload.OriginalFileName, true, "File uploaded successfully.", ToResponse(upload)));
             }
-            catch (CloudinaryUploadException exception)
+            catch (FileStorageException exception)
             {
                 logger.LogWarning(exception,
-                    "Cloudinary batch upload failed for account {AccountId}, size {FileSize}. TraceId: {TraceId}",
+                    "File storage batch upload failed for account {AccountId}, size {FileSize}. TraceId: {TraceId}",
                     accountId, file.Length, HttpContext.TraceIdentifier);
                 results.Add(new BatchUploadItemResult(
                     NormalizeFileName(file.FileName), false,
                     exception.IsFileSizeLimit
-                        ? "Cloudinary rejected this file because it exceeds its file-size limit."
-                        : "Cloudinary could not store this file.",
+                        ? "The file exceeds the storage provider's file-size limit."
+                        : "The storage provider could not store this file.",
                     null));
             }
         }
@@ -229,14 +229,15 @@ public sealed class UploadsController(
         Guid? apiKeyId,
         CancellationToken cancellationToken)
     {
-        var asset = await cloudinary.UploadAsync(file, accountId, cancellationToken);
+        var asset = await fileStorage.UploadAsync(file, accountId, cancellationToken);
         var upload = new UploadRecord
         {
             AccountId = accountId,
             ApiKeyId = apiKeyId,
-            CloudinaryAssetId = asset.AssetId,
-            CloudinaryPublicId = asset.PublicId,
-            SecureUrl = asset.SecureUrl,
+            StorageProvider = asset.Provider,
+            StorageObjectId = asset.ObjectId,
+            StorageKey = asset.ObjectKey,
+            Url = asset.Url,
             OriginalFileName = NormalizeFileName(file.FileName),
             ContentType = file.ContentType,
             ResourceType = asset.ResourceType,
@@ -280,7 +281,7 @@ public sealed class UploadsController(
     private static UploadResponse ToResponse(UploadRecord upload) =>
         new(
             upload.Id,
-            upload.SecureUrl,
+            upload.Url,
             upload.OriginalFileName,
             upload.ContentType,
             upload.ResourceType,

@@ -22,7 +22,7 @@ FileBeam is a standalone ASP.NET Core API for authenticated file uploads. It sto
 - `Models/` contains persisted entities.
 - `Responses/` contains the shared API response envelope.
 - `Security/` contains API-key authentication.
-- `Services/` contains Cloudinary, API-key, and encryption services.
+- `Services/` contains file-storage, API-key, and encryption services. `IFileStorage` isolates provider-specific upload handling; Cloudinary is the current adapter.
 - `Validation/` contains request validators and the MVC filter that runs them before controller actions.
 - `Setup/` contains the one-time bootstrap command.
 

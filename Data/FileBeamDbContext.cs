@@ -128,16 +128,20 @@ public sealed class FileBeamDbContext(DbContextOptions<FileBeamDbContext> option
             entity.Property(upload => upload.Id).HasColumnName("id").ValueGeneratedNever();
             entity.Property(upload => upload.AccountId).HasColumnName("account_id");
             entity.Property(upload => upload.ApiKeyId).HasColumnName("api_key_id");
-            entity.Property(upload => upload.CloudinaryAssetId)
-                .HasColumnName("cloudinary_asset_id")
+            entity.Property(upload => upload.StorageProvider)
+                .HasColumnName("storage_provider")
+                .HasMaxLength(50)
+                .IsRequired();
+            entity.Property(upload => upload.StorageObjectId)
+                .HasColumnName("storage_object_id")
                 .HasMaxLength(200)
                 .IsRequired();
-            entity.Property(upload => upload.CloudinaryPublicId)
-                .HasColumnName("cloudinary_public_id")
+            entity.Property(upload => upload.StorageKey)
+                .HasColumnName("storage_key")
                 .HasMaxLength(500)
                 .IsRequired();
-            entity.Property(upload => upload.SecureUrl)
-                .HasColumnName("secure_url")
+            entity.Property(upload => upload.Url)
+                .HasColumnName("url")
                 .HasMaxLength(2000)
                 .IsRequired();
             entity.Property(upload => upload.OriginalFileName)
@@ -157,9 +161,9 @@ public sealed class FileBeamDbContext(DbContextOptions<FileBeamDbContext> option
             entity.Property(upload => upload.Bytes).HasColumnName("bytes").IsRequired();
             entity.Property(upload => upload.CreatedAt).HasColumnName("created_at").IsRequired();
 
-            entity.HasIndex(upload => upload.CloudinaryAssetId)
+            entity.HasIndex(upload => new { upload.StorageProvider, upload.StorageObjectId })
                 .IsUnique()
-                .HasDatabaseName("ux_uploads_cloudinary_asset_id");
+                .HasDatabaseName("ux_uploads_storage_provider_object_id");
 
             entity.HasIndex(upload => new { upload.AccountId, upload.CreatedAt })
                 .HasDatabaseName("ix_uploads_account_created_at");
