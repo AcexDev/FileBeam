@@ -211,15 +211,12 @@ if (isBootstrap)
     return;
 }
 
-if (app.Environment.IsDevelopment())
+app.MapOpenApi();
+app.UseSwaggerUI(options =>
 {
-    app.MapOpenApi();
-    app.UseSwaggerUI(options =>
-    {
-        options.SwaggerEndpoint("/openapi/v1.json", "FileBeam API v1");
-        options.RoutePrefix = "swagger";
-    });
-}
+    options.SwaggerEndpoint("/openapi/v1.json", "FileBeam API v1");
+    options.RoutePrefix = "swagger";
+});
 
 // Outer middleware logs one structured summary per request; never log headers or bodies.
 app.Use(async (context, next) =>

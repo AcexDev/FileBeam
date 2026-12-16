@@ -11,7 +11,7 @@ FileBeam is an ASP.NET Core 10 API for account-scoped file uploads. It authentic
 - Idempotent account creation with encrypted API-key replay
 - A consistent JSON response envelope
 - Request rate limiting and structured logs
-- Development-only OpenAPI JSON and Swagger UI
+- OpenAPI JSON and Swagger UI
 - Anonymous `/health` liveness endpoint
 
 ## Project layout
@@ -81,9 +81,7 @@ dotnet run --launch-profile https
 
 ### Swagger and OpenAPI
 
-In the Development environment, Swagger UI is at `http://localhost:5105/swagger` and the OpenAPI JSON is at `/openapi/v1.json`. Swagger UI includes a bearer authorization control for protected endpoints. Paste the API key itself; Swagger adds the `Bearer` prefix.
-
-Both documentation routes are disabled outside Development by the environment check in `Program.cs`.
+Swagger UI is available at `/swagger` and the OpenAPI JSON is at `/openapi/v1.json` in all environments. Swagger UI includes a bearer authorization control for protected endpoints. Paste the API key itself; Swagger adds the `Bearer` prefix.
 
 ## Initialize the database and bootstrap account
 
@@ -248,6 +246,6 @@ docker run --rm -p 10000:10000 `
 
 The container listens on port `10000`. Do not bake secrets into the image.
 
-For Render, create a Web Service from the repository, use the included Dockerfile, and set the environment variables above in the service settings. The app uses the port configured by the Dockerfile. Set `ASPNETCORE_ENVIRONMENT=Production` (or leave it unset outside local launch profiles); Swagger and OpenAPI routes are then disabled. Render captures standard output, while local rolling log files on an ephemeral service filesystem do not persist through restarts or deploys.
+For Render, create a Web Service from the repository, use the included Dockerfile, and set the environment variables above in the service settings. The app uses the port configured by the Dockerfile. Set `ASPNETCORE_ENVIRONMENT=Production` (or leave it unset outside local launch profiles). Render captures standard output, while local rolling log files on an ephemeral service filesystem do not persist through restarts or deploys.
 
 Apply pending EF Core migrations as a deployment step before serving code that needs the changed schema. For a new database, the one-time bootstrap command applies migrations before creating the first account.
