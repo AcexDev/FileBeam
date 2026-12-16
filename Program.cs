@@ -261,6 +261,31 @@ app.UseExceptionHandler(errorApp =>
             .GetRequiredService<ILoggerFactory>()
             .CreateLogger("UnhandledException");
 
+        if (exception is BadHttpRequestException
+            { StatusCode: StatusCodes.Status413PayloadTooLarge })
+        {
+            var isBatchUpload = context.Request.Path.Equals(
+                "/v1/uploads/batch",
+                StringComparison.OrdinalIgnoreCase);
+            logger.LogWarning(exception,
+                "Rejected oversized request body for {Method} {Path}. TraceId: {TraceId}",
+                context.Request.Method,
+                context.Request.Path,
+                context.TraceIdentifier);
+
+            context.Response.Clear();
+            context.Response.StatusCode = StatusCodes.Status413PayloadTooLarge;
+            await context.Response.WriteAsJsonAsync(new ApiResponse<object>(
+                false,
+                "The upload request is too large.",
+                null,
+                [isBatchUpload
+                    ? new ApiError("files", "The maximum batch request size is 126 MiB.")
+                    : new ApiError("file", "The maximum request size is 26 MiB.")],
+                new { traceId = context.TraceIdentifier }));
+            return;
+        }
+
         logger.LogError(exception,
             "Unhandled exception processing {Method} {Path}. TraceId: {TraceId}",
             context.Request.Method,
