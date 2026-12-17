@@ -227,7 +227,7 @@ PostgreSQL stores accounts, API keys, upload metadata, and encrypted account-cre
 
 Serilog writes structured logs to standard output and daily files under `logs/` (`filebeam-YYYYMMDD.log`), retaining 14 local files. Request summaries include method, path, status, elapsed time, and trace ID. Authorization headers and request bodies are not logged.
 
-Controller API routes use a fixed-window rate limit of 60 requests per minute. Requests over the limit receive `429 Too Many Requests`. The public health route is not covered by the controller rate-limit policy.
+Controller API routes use a fixed-window rate limit of 60 requests per minute per authenticated account (falling back to client IP for unauthenticated requests). Requests over the limit receive `429 Too Many Requests`. The public health route is not covered by the controller rate-limit policy.
 
 ## Docker and deployment
 
