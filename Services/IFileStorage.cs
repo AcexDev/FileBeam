@@ -17,6 +17,11 @@ public interface IFileStorage
         IFormFile file,
         Guid accountId,
         CancellationToken cancellationToken);
+
+    Task DeleteAsync(
+        string objectKey,
+        string resourceType,
+        CancellationToken cancellationToken);
 }
 
 public sealed class FileStorageException(

@@ -214,6 +214,50 @@ public sealed class UploadsController(
             : Ok(Success("Upload retrieved successfully.", ToResponse(upload)));
     }
 
+    [HttpDelete("{id:guid}")]
+    [Authorize(Policy = "UploadsWrite")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status404NotFound)]
+    [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status502BadGateway)]
+    public async Task<IActionResult> Delete(Guid id, CancellationToken cancellationToken)
+    {
+        if (!TryGetIdentity(out var accountId, out _))
+            return Unauthorized(Failure("Authentication is required."));
+
+        var upload = await db.Uploads
+            .FirstOrDefaultAsync(
+                item => item.Id == id && item.AccountId == accountId,
+                cancellationToken);
+
+        if (upload is null)
+            return NotFound(Failure("The requested upload was not found."));
+
+        try
+        {
+            await fileStorage.DeleteAsync(upload.StorageKey, upload.ResourceType, cancellationToken);
+        }
+        catch (FileStorageException exception)
+        {
+            logger.LogWarning(
+                exception,
+                "File storage failed to delete upload {UploadId} for account {AccountId}. TraceId: {TraceId}",
+                upload.Id,
+                accountId,
+                HttpContext.TraceIdentifier);
+
+            return StatusCode(
+                StatusCodes.Status502BadGateway,
+                Failure("The storage provider could not delete the file."));
+        }
+
+        db.Uploads.Remove(upload);
+        await db.SaveChangesAsync(cancellationToken);
+
+        return NoContent();
+    }
+
     private bool TryGetIdentity(out Guid accountId, out Guid? apiKeyId)
     {
         apiKeyId = Guid.TryParse(User.FindFirstValue("api_key_id"), out var parsedKeyId)

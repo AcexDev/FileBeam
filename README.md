@@ -124,6 +124,7 @@ There is no public signup route. Only the bootstrap owner can create accounts. T
 | `POST` | `/v1/uploads/batch` | `uploads:write` | Upload up to five files in repeated `files` fields |
 | `GET` | `/v1/uploads?limit=25&offset=0` | `uploads:read` | List this account's uploads |
 | `GET` | `/v1/uploads/{id}` | `uploads:read` | Retrieve one of this account's uploads |
+| `DELETE` | `/v1/uploads/{id}` | `uploads:write` | Delete one of this account's uploads; returns `204 No Content` on success |
 | `GET` | `/v1/api-keys` | `keys:manage` | List key metadata |
 | `GET` | `/v1/api-keys/{id}` | `keys:manage` | Retrieve one key's metadata |
 | `POST` | `/v1/api-keys` | `keys:manage` | Create a key with allowed upload scopes |
