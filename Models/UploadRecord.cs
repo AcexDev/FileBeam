@@ -30,5 +30,9 @@ public sealed class UploadRecord
 
     public long Bytes { get; set; }
 
+    public string Status { get; set; } = "ready";
+
+    public DateTimeOffset? DirectUploadExpiresAt { get; set; }
+
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
 }

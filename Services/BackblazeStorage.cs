@@ -9,18 +9,7 @@ public sealed class BackblazeStorage : IFileStorage
 {
     public string Provider => "backblaze";
 
-    private static readonly HashSet<string> VideoExtensions = new(StringComparer.OrdinalIgnoreCase)
-    {
-        ".3g2", ".3gp", ".asf", ".avi", ".flv", ".m2ts", ".m4v", ".mkv",
-        ".mov", ".mp4", ".mpe", ".mpeg", ".mpg", ".mts", ".ogv", ".ts",
-        ".vob", ".webm", ".wmv"
-    };
-
-    private static readonly HashSet<string> ImageExtensions = new(StringComparer.OrdinalIgnoreCase)
-    {
-        ".avif", ".bmp", ".gif", ".heic", ".heif", ".ico", ".jpeg",
-        ".jpg", ".png", ".svg", ".tif", ".tiff", ".webp"
-    };
+    private static readonly TimeSpan DirectUploadLifetime = TimeSpan.FromMinutes(15);
 
     private readonly IAmazonS3 _s3Client;
     private readonly string _bucketName;
@@ -80,9 +69,7 @@ public sealed class BackblazeStorage : IFileStorage
         Guid accountId,
         CancellationToken cancellationToken)
     {
-        var safeFileName = Path.GetFileName((file.FileName ?? string.Empty).Replace('\\', '/'));
-        if (string.IsNullOrWhiteSpace(safeFileName))
-            safeFileName = "upload";
+        var safeFileName = StorageMetadataHelper.NormalizeFileName(file.FileName);
 
         var objectId = Guid.NewGuid().ToString("N");
         var objectKey = $"filebeam/{accountId:D}/{objectId}/{safeFileName}";
@@ -119,8 +106,8 @@ public sealed class BackblazeStorage : IFileStorage
             objectId,
             objectKey,
             BuildPublicUrl(objectKey),
-            ResolveResourceType(safeFileName, contentType),
-            ResolveFormat(safeFileName),
+            StorageMetadataHelper.ResolveResourceType(safeFileName, contentType),
+            StorageMetadataHelper.ResolveFormat(safeFileName),
             file.Length);
     }
 
@@ -161,6 +148,73 @@ public sealed class BackblazeStorage : IFileStorage
         return _s3Client.GetPreSignedURL(request);
     }
 
+    public DirectUploadPlan CreateDirectUpload(
+        string fileName,
+        string? contentType,
+        Guid accountId)
+    {
+        var safeFileName = StorageMetadataHelper.NormalizeFileName(fileName);
+        var objectId = Guid.NewGuid().ToString("N");
+        var objectKey = $"filebeam/{accountId:D}/{objectId}/{safeFileName}";
+        var resolvedContentType = string.IsNullOrWhiteSpace(contentType)
+            ? "application/octet-stream"
+            : contentType.Trim();
+        var expiresAt = DateTimeOffset.UtcNow.Add(DirectUploadLifetime);
+
+        var request = new GetPreSignedUrlRequest
+        {
+            BucketName = _bucketName,
+            Key = objectKey,
+            Verb = HttpVerb.PUT,
+            ContentType = resolvedContentType,
+            Expires = expiresAt.UtcDateTime
+        };
+
+        var uploadUrl = _s3Client.GetPreSignedURL(request);
+
+        return new DirectUploadPlan(
+            Provider,
+            objectId,
+            objectKey,
+            BuildPublicUrl(objectKey),
+            StorageMetadataHelper.ResolveResourceType(safeFileName, resolvedContentType),
+            StorageMetadataHelper.ResolveFormat(safeFileName),
+            "PUT",
+            uploadUrl,
+            new Dictionary<string, string>
+            {
+                ["Content-Type"] = resolvedContentType
+            },
+            null,
+            expiresAt);
+    }
+
+    public async Task<VerifiedStoredFile?> VerifyDirectUploadAsync(
+        string objectKey,
+        string resourceType,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            var metadata = await _s3Client.GetObjectMetadataAsync(
+                _bucketName,
+                objectKey,
+                cancellationToken);
+
+            return new VerifiedStoredFile(
+                metadata.ContentLength,
+                metadata.Headers.ContentType);
+        }
+        catch (AmazonS3Exception exception) when (exception.StatusCode == HttpStatusCode.NotFound)
+        {
+            return null;
+        }
+        catch (AmazonS3Exception exception)
+        {
+            throw new FileStorageException(exception.Message);
+        }
+    }
+
     private string BuildPublicUrl(string objectKey)
     {
         var escapedKey = string.Join(
@@ -168,31 +222,5 @@ public sealed class BackblazeStorage : IFileStorage
             objectKey.Split('/').Select(Uri.EscapeDataString));
 
         return $"{_publicBaseUrl}/{escapedKey}";
-    }
-
-    private static string ResolveResourceType(string fileName, string contentType)
-    {
-        var extension = Path.GetExtension(fileName);
-        if (contentType.StartsWith("video/", StringComparison.OrdinalIgnoreCase) ||
-            VideoExtensions.Contains(extension))
-        {
-            return "video";
-        }
-
-        if (contentType.StartsWith("image/", StringComparison.OrdinalIgnoreCase) ||
-            ImageExtensions.Contains(extension))
-        {
-            return "image";
-        }
-
-        return "raw";
-    }
-
-    private static string? ResolveFormat(string fileName)
-    {
-        var extension = Path.GetExtension(fileName).TrimStart('.');
-        return string.IsNullOrWhiteSpace(extension)
-            ? null
-            : extension.ToLowerInvariant();
     }
 }

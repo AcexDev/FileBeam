@@ -163,6 +163,57 @@ public sealed class UploadsController(
         return Ok(Success("Batch upload processing completed.", result));
     }
 
+    [HttpPost("direct")]
+    [Authorize(Policy = "UploadsWrite")]
+    [ProducesResponseType(typeof(ApiResponse<DirectUploadResponse>), StatusCodes.Status201Created)]
+    [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status400BadRequest)]
+    public async Task<IActionResult> InitDirectUpload(
+        DirectUploadRequest request,
+        CancellationToken cancellationToken)
+    {
+        if (!TryGetIdentity(out var accountId, out var apiKeyId))
+            return Unauthorized(Failure("Authentication is required."));
+
+        var plan = fileStorage.CreateDirectUpload(
+            request.FileName,
+            request.ContentType,
+            accountId);
+
+        var upload = new UploadRecord
+        {
+            AccountId = accountId,
+            ApiKeyId = apiKeyId,
+            StorageProvider = plan.Provider,
+            StorageObjectId = plan.ObjectId,
+            StorageKey = plan.ObjectKey,
+            Url = plan.Url,
+            OriginalFileName = NormalizeFileName(request.FileName),
+            ContentType = string.IsNullOrWhiteSpace(request.ContentType) ? null : request.ContentType.Trim(),
+            ResourceType = plan.ResourceType,
+            Format = plan.Format,
+            Bytes = 0,
+            Status = "pending",
+            DirectUploadExpiresAt = plan.ExpiresAt,
+            CreatedAt = DateTimeOffset.UtcNow
+        };
+
+        db.Uploads.Add(upload);
+        await db.SaveChangesAsync(cancellationToken);
+
+        var response = new DirectUploadResponse(
+            upload.Id,
+            plan.Method,
+            plan.UploadUrl,
+            plan.Headers,
+            plan.FormFields,
+            plan.ExpiresAt);
+
+        return CreatedAtAction(
+            nameof(GetById),
+            new { id = upload.Id },
+            Success("Direct upload initialized.", response));
+    }
+
     [HttpGet]
     [Authorize(Policy = "UploadsRead")]
     [ProducesResponseType(typeof(ApiResponse<IReadOnlyList<UploadResponse>>), StatusCodes.Status200OK)]
@@ -179,7 +230,7 @@ public sealed class UploadsController(
 
         var uploads = await db.Uploads
             .AsNoTracking()
-            .Where(upload => upload.AccountId == accountId)
+            .Where(upload => upload.AccountId == accountId && upload.Status == "ready")
             .OrderByDescending(upload => upload.CreatedAt)
             .ThenByDescending(upload => upload.Id)
             .Skip(offset)
@@ -198,20 +249,71 @@ public sealed class UploadsController(
     [Authorize(Policy = "UploadsRead")]
     [ProducesResponseType(typeof(ApiResponse<UploadResponse>), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status404NotFound)]
+    [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status409Conflict)]
+    [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status502BadGateway)]
     public async Task<IActionResult> GetById(Guid id, CancellationToken cancellationToken)
     {
         if (!TryGetIdentity(out var accountId, out _))
             return Unauthorized(Failure("Authentication is required."));
 
         var upload = await db.Uploads
-            .AsNoTracking()
             .FirstOrDefaultAsync(
                 item => item.Id == id && item.AccountId == accountId,
                 cancellationToken);
 
-        return upload is null
-            ? NotFound(Failure("The requested upload was not found."))
-            : Ok(Success("Upload retrieved successfully.", ToResponse(upload)));
+        if (upload is null)
+            return NotFound(Failure("The requested upload was not found."));
+
+        if (upload.Status == "pending")
+        {
+            VerifiedStoredFile? verified;
+            try
+            {
+                verified = await fileStorage.VerifyDirectUploadAsync(
+                    upload.StorageProvider,
+                    upload.StorageKey,
+                    upload.ResourceType,
+                    cancellationToken);
+            }
+            catch (FileStorageException exception)
+            {
+                logger.LogWarning(
+                    exception,
+                    "Failed to verify pending direct upload {UploadId} for account {AccountId}. TraceId: {TraceId}",
+                    upload.Id,
+                    accountId,
+                    HttpContext.TraceIdentifier);
+
+                return StatusCode(
+                    StatusCodes.Status502BadGateway,
+                    Failure("The storage provider could not verify this upload."));
+            }
+
+            if (verified is null)
+            {
+                if (upload.DirectUploadExpiresAt is { } expiresAt &&
+                    expiresAt <= DateTimeOffset.UtcNow)
+                {
+                    db.Uploads.Remove(upload);
+                    await db.SaveChangesAsync(cancellationToken);
+                    return NotFound(Failure("The requested upload was not found."));
+                }
+
+                return Conflict(Failure(
+                    "The direct upload has not been completed yet.",
+                    "Upload the file to the presigned URL before retrieving this upload."));
+            }
+
+            upload.Status = "ready";
+            upload.Bytes = verified.Bytes;
+            upload.DirectUploadExpiresAt = null;
+            if (!string.IsNullOrWhiteSpace(verified.ContentType))
+                upload.ContentType = verified.ContentType;
+
+            await db.SaveChangesAsync(cancellationToken);
+        }
+
+        return Ok(Success("Upload retrieved successfully.", ToResponse(upload)));
     }
 
     [HttpDelete("{id:guid}")]

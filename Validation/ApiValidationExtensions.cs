@@ -12,6 +12,7 @@ public static class ApiValidationExtensions
         services.AddScoped<IRequestValidator, CreateAccountRequestValidator>();
         services.AddScoped<IRequestValidator, CreateApiKeyRequestValidator>();
         services.AddScoped<IRequestValidator, UpdateApiKeyRequestValidator>();
+        services.AddScoped<IRequestValidator, DirectUploadRequestValidator>();
         services.AddScoped<RequestValidationFilter>();
         services.Configure<MvcOptions>(options =>
             options.Filters.AddService<RequestValidationFilter>());

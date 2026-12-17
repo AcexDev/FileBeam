@@ -54,4 +54,25 @@ public sealed class FileStorageRouter : IFileStorageRouter
         _storages.TryGetValue(provider, out var storage)
             ? storage.GetDownloadUrl(objectKey, storedUrl)
             : storedUrl;
+
+    public DirectUploadPlan CreateDirectUpload(
+        string fileName,
+        string? contentType,
+        Guid accountId) =>
+        _activeStorage.CreateDirectUpload(fileName, contentType, accountId);
+
+    public Task<VerifiedStoredFile?> VerifyDirectUploadAsync(
+        string provider,
+        string objectKey,
+        string resourceType,
+        CancellationToken cancellationToken)
+    {
+        if (!_storages.TryGetValue(provider, out var storage))
+        {
+            throw new FileStorageException(
+                $"Storage provider '{provider}' is not configured.");
+        }
+
+        return storage.VerifyDirectUploadAsync(objectKey, resourceType, cancellationToken);
+    }
 }
