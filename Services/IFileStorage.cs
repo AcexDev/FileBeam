@@ -13,6 +13,8 @@ public sealed record StoredFile(
 
 public interface IFileStorage
 {
+    string Provider { get; }
+
     Task<StoredFile> UploadAsync(
         IFormFile file,
         Guid accountId,
@@ -22,6 +24,24 @@ public interface IFileStorage
         string objectKey,
         string resourceType,
         CancellationToken cancellationToken);
+
+    string GetDownloadUrl(string objectKey, string storedUrl);
+}
+
+public interface IFileStorageRouter
+{
+    Task<StoredFile> UploadAsync(
+        IFormFile file,
+        Guid accountId,
+        CancellationToken cancellationToken);
+
+    Task DeleteAsync(
+        string provider,
+        string objectKey,
+        string resourceType,
+        CancellationToken cancellationToken);
+
+    string GetDownloadUrl(string provider, string objectKey, string storedUrl);
 }
 
 public sealed class FileStorageException(

@@ -59,12 +59,19 @@ These settings can also be supplied through environment variables. Nested keys u
 | Setting | Environment variable |
 | --- | --- |
 | PostgreSQL connection | `ConnectionStrings__DefaultConnection` |
+| Active storage provider (`cloudinary` or `backblaze`) | `Storage__Provider` |
 | Cloudinary cloud name | `Cloudinary__CloudName` |
 | Cloudinary API key | `Cloudinary__ApiKey` |
 | Cloudinary API secret | `Cloudinary__ApiSecret` |
+| Backblaze B2 key ID | `Backblaze__KeyId` |
+| Backblaze B2 application key | `Backblaze__ApplicationKey` |
+| Backblaze B2 bucket name | `Backblaze__BucketName` |
+| Backblaze B2 S3 endpoint URL | `Backblaze__ServiceUrl` |
+| Backblaze B2 public base URL (optional) | `Backblaze__PublicBaseUrl` |
+| Backblaze presigned URL lifetime in minutes (optional, default `60`) | `Backblaze__PresignedUrlMinutes` |
 | Account-creation encryption key | `AccountCreation__EncryptionKey` |
 
-The active storage adapter is registered in `Program.cs`. `IFileStorage` separates upload handling from the provider implementation; provider-specific credentials and configuration belong to the adapter.
+The active storage provider is selected via `Storage:Provider` (`cloudinary` by default, or `backblaze`) and routed through `IFileStorageRouter` in `Program.cs`. `IFileStorage` separates upload/delete handling from each provider implementation; deletes automatically route to the provider recorded on the `UploadRecord`.
 
 ## Run locally
 

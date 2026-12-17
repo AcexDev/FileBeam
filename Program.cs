@@ -220,7 +220,22 @@ builder.Services.AddOpenApi(options =>
         return Task.CompletedTask;
     });
 });
-builder.Services.AddSingleton<IFileStorage, CloudinaryStorage>();
+if (!string.IsNullOrWhiteSpace(builder.Configuration["Cloudinary:CloudName"]) &&
+    !string.IsNullOrWhiteSpace(builder.Configuration["Cloudinary:ApiKey"]) &&
+    !string.IsNullOrWhiteSpace(builder.Configuration["Cloudinary:ApiSecret"]))
+{
+    builder.Services.AddSingleton<IFileStorage, CloudinaryStorage>();
+}
+
+if (!string.IsNullOrWhiteSpace(builder.Configuration["Backblaze:KeyId"]) &&
+    !string.IsNullOrWhiteSpace(builder.Configuration["Backblaze:ApplicationKey"]) &&
+    !string.IsNullOrWhiteSpace(builder.Configuration["Backblaze:BucketName"]) &&
+    !string.IsNullOrWhiteSpace(builder.Configuration["Backblaze:ServiceUrl"]))
+{
+    builder.Services.AddSingleton<IFileStorage, BackblazeStorage>();
+}
+
+builder.Services.AddSingleton<IFileStorageRouter, FileStorageRouter>();
 
 var app = builder.Build();
 

@@ -16,7 +16,7 @@ namespace FileBeam.Controllers;
 [EnableRateLimiting("api")]
 public sealed class UploadsController(
     FileBeamDbContext db,
-    IFileStorage fileStorage,
+    IFileStorageRouter fileStorage,
     ILogger<UploadsController> logger) : ControllerBase
 {
     private const long MaxNonVideoFileBytes = 10 * 1024 * 1024;
@@ -216,7 +216,7 @@ public sealed class UploadsController(
 
     [HttpDelete("{id:guid}")]
     [Authorize(Policy = "UploadsWrite")]
-    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status401Unauthorized)]
     [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status403Forbidden)]
     [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status404NotFound)]
@@ -236,7 +236,7 @@ public sealed class UploadsController(
 
         try
         {
-            await fileStorage.DeleteAsync(upload.StorageKey, upload.ResourceType, cancellationToken);
+            await fileStorage.DeleteAsync(upload.StorageProvider, upload.StorageKey, upload.ResourceType, cancellationToken);
         }
         catch (FileStorageException exception)
         {
@@ -255,7 +255,7 @@ public sealed class UploadsController(
         db.Uploads.Remove(upload);
         await db.SaveChangesAsync(cancellationToken);
 
-        return NoContent();
+        return Ok(Success("Upload deleted successfully.", new { id = upload.Id }));
     }
 
     private bool TryGetIdentity(out Guid accountId, out Guid? apiKeyId)
@@ -322,10 +322,10 @@ public sealed class UploadsController(
     private static string FormatMiB(long bytes) =>
         $"{bytes / (1024 * 1024)} MiB";
 
-    private static UploadResponse ToResponse(UploadRecord upload) =>
+    private UploadResponse ToResponse(UploadRecord upload) =>
         new(
             upload.Id,
-            upload.Url,
+            fileStorage.GetDownloadUrl(upload.StorageProvider, upload.StorageKey, upload.Url),
             upload.OriginalFileName,
             upload.ContentType,
             upload.ResourceType,

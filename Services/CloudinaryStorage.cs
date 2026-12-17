@@ -6,6 +6,8 @@ namespace FileBeam.Services;
 
 public sealed class CloudinaryStorage : IFileStorage
 {
+    public string Provider => "cloudinary";
+
     private readonly Cloudinary _cloudinary;
 
     public CloudinaryStorage(IConfiguration configuration)
@@ -91,4 +93,6 @@ public sealed class CloudinaryStorage : IFileStorage
                 result.Error.Message ?? "Cloudinary deletion failed.");
         }
     }
+
+    public string GetDownloadUrl(string objectKey, string storedUrl) => storedUrl;
 }
