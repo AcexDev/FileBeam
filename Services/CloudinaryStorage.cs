@@ -62,4 +62,33 @@ public sealed class CloudinaryStorage : IFileStorage
             result.Format,
             result.Bytes);
     }
+
+    public async Task DeleteAsync(
+        string objectKey,
+        string resourceType,
+        CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+
+        var parsedResourceType = resourceType.ToLowerInvariant() switch
+        {
+            "image" => ResourceType.Image,
+            "video" => ResourceType.Video,
+            "raw" => ResourceType.Raw,
+            _ => throw new FileStorageException($"Unsupported resource type '{resourceType}'.")
+        };
+
+        var parameters = new DeletionParams(objectKey)
+        {
+            ResourceType = parsedResourceType,
+            Invalidate = true
+        };
+
+        var result = await _cloudinary.DestroyAsync(parameters);
+        if (result.Error is not null)
+        {
+            throw new FileStorageException(
+                result.Error.Message ?? "Cloudinary deletion failed.");
+        }
+    }
 }
