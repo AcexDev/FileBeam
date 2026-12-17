@@ -8,6 +8,7 @@ using FileBeam.Setup;
 using FileBeam.Validation;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.OpenApi;
@@ -23,6 +24,13 @@ var webArgs = args
     .ToArray();
 
 var builder = WebApplication.CreateBuilder(webArgs);
+
+builder.Services.Configure<ForwardedHeadersOptions>(options =>
+{
+    options.ForwardedHeaders = ForwardedHeaders.XForwardedProto;
+    options.KnownIPNetworks.Clear();
+    options.KnownProxies.Clear();
+});
 
 builder.Host.UseSerilog((_, loggerConfiguration) => loggerConfiguration
     .MinimumLevel.Information()
@@ -204,6 +212,9 @@ builder.Services.AddOpenApi(options =>
 builder.Services.AddSingleton<IFileStorage, CloudinaryStorage>();
 
 var app = builder.Build();
+
+// Must run before HTTPS redirection and OpenAPI URL generation behind Render's TLS proxy.
+app.UseForwardedHeaders();
 
 if (isBootstrap)
 {
