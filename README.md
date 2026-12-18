@@ -130,6 +130,7 @@ There is no public signup route. Only the bootstrap owner can create accounts. T
 | `POST` | `/v1/uploads` | `uploads:write` | Upload one multipart file in the `file` field |
 | `POST` | `/v1/uploads/batch` | `uploads:write` | Upload up to five files in repeated `files` fields |
 | `POST` | `/v1/uploads/direct` | `uploads:write` | Initialize a direct-to-storage upload and return a signed upload URL |
+| `POST` | `/v1/uploads/{id}/complete` | `uploads:write` | Verify a direct upload and mark it ready |
 | `GET` | `/v1/uploads?limit=25&offset=0` | `uploads:read` | List this account's uploads |
 | `GET` | `/v1/uploads/{id}` | `uploads:read` | Retrieve one of this account's uploads |
 | `DELETE` | `/v1/uploads/{id}` | `uploads:write` | Delete one of this account's uploads; returns `204 No Content` on success |
@@ -182,7 +183,7 @@ FileBeam's current limits are:
 | Single multipart request | 26 MiB |
 | Batch multipart request | 126 MiB |
 
-The multipart request caps include form boundaries and headers. The configured storage provider may impose additional limits. `POST /v1/uploads/direct` creates a signed upload request so the client sends file bytes directly to the selected provider; FileBeam verifies the stored object when its upload record is retrieved. The initialization body contains the filename and optional content type, not the file size. Backblaze uses a presigned `PUT`; Cloudinary uses a signed multipart `POST` with the form fields returned by initialization. Direct uploads are available when the selected provider is configured. The server records the actual byte count when it verifies the object; the direct upload does not currently apply the regular-upload per-file limits.
+The multipart request caps include form boundaries and headers. The configured storage provider may impose additional limits. `POST /v1/uploads/direct` creates a signed upload request so the client sends file bytes directly to the selected provider. After uploading, the client calls `POST /v1/uploads/{id}/complete`; FileBeam verifies the stored object and marks it ready. The initialization body contains the filename and optional content type, not the file size. Backblaze uses a presigned `PUT`; Cloudinary uses a signed multipart `POST` with the form fields returned by initialization. Direct uploads are available when the selected provider is configured. The server records the actual byte count when it verifies the object; the direct upload does not currently apply the regular-upload per-file limits. Retrieving a pending upload does not complete it; `GET /v1/uploads/{id}` returns `409 Conflict` until completion succeeds.
 
 Example single upload:
 
