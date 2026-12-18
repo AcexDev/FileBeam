@@ -318,7 +318,7 @@ public sealed class UploadsController(
 
     [HttpDelete("{id:guid}")]
     [Authorize(Policy = "UploadsWrite")]
-    [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
     [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status401Unauthorized)]
     [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status403Forbidden)]
     [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status404NotFound)]
@@ -357,7 +357,7 @@ public sealed class UploadsController(
         db.Uploads.Remove(upload);
         await db.SaveChangesAsync(cancellationToken);
 
-        return Ok(Success("Upload deleted successfully.", new { id = upload.Id }));
+        return NoContent();
     }
 
     private bool TryGetIdentity(out Guid accountId, out Guid? apiKeyId)
