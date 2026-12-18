@@ -250,7 +250,6 @@ public sealed class UploadsController(
     [ProducesResponseType(typeof(ApiResponse<UploadResponse>), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status404NotFound)]
     [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status409Conflict)]
-    [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status502BadGateway)]
     public async Task<IActionResult> GetById(Guid id, CancellationToken cancellationToken)
     {
         if (!TryGetIdentity(out var accountId, out _))
@@ -265,55 +264,83 @@ public sealed class UploadsController(
             return NotFound(Failure("The requested upload was not found."));
 
         if (upload.Status == "pending")
-        {
-            VerifiedStoredFile? verified;
-            try
-            {
-                verified = await fileStorage.VerifyDirectUploadAsync(
-                    upload.StorageProvider,
-                    upload.StorageKey,
-                    upload.ResourceType,
-                    cancellationToken);
-            }
-            catch (FileStorageException exception)
-            {
-                logger.LogWarning(
-                    exception,
-                    "Failed to verify pending direct upload {UploadId} for account {AccountId}. TraceId: {TraceId}",
-                    upload.Id,
-                    accountId,
-                    HttpContext.TraceIdentifier);
-
-                return StatusCode(
-                    StatusCodes.Status502BadGateway,
-                    Failure("The storage provider could not verify this upload."));
-            }
-
-            if (verified is null)
-            {
-                if (upload.DirectUploadExpiresAt is { } expiresAt &&
-                    expiresAt <= DateTimeOffset.UtcNow)
-                {
-                    db.Uploads.Remove(upload);
-                    await db.SaveChangesAsync(cancellationToken);
-                    return NotFound(Failure("The requested upload was not found."));
-                }
-
-                return Conflict(Failure(
-                    "The direct upload has not been completed yet.",
-                    "Upload the file to the presigned URL before retrieving this upload."));
-            }
-
-            upload.Status = "ready";
-            upload.Bytes = verified.Bytes;
-            upload.DirectUploadExpiresAt = null;
-            if (!string.IsNullOrWhiteSpace(verified.ContentType))
-                upload.ContentType = verified.ContentType;
-
-            await db.SaveChangesAsync(cancellationToken);
-        }
+            return Conflict(Failure(
+                "The direct upload has not been completed.",
+                "Upload the file to the signed URL, then call POST /v1/uploads/{id}/complete."));
 
         return Ok(Success("Upload retrieved successfully.", ToResponse(upload)));
+    }
+
+    [HttpPost("{id:guid}/complete")]
+    [Authorize(Policy = "UploadsWrite")]
+    [ProducesResponseType(typeof(ApiResponse<UploadResponse>), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status404NotFound)]
+    [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status409Conflict)]
+    [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status502BadGateway)]
+    public async Task<IActionResult> CompleteDirectUpload(Guid id, CancellationToken cancellationToken)
+    {
+        if (!TryGetIdentity(out var accountId, out _))
+            return Unauthorized(Failure("Authentication is required."));
+
+        var upload = await db.Uploads
+            .FirstOrDefaultAsync(
+                item => item.Id == id && item.AccountId == accountId,
+                cancellationToken);
+
+        if (upload is null)
+            return NotFound(Failure("The requested upload was not found."));
+
+        if (upload.Status == "ready")
+            return Ok(Success("Upload completed successfully.", ToResponse(upload)));
+
+        VerifiedStoredFile? verified;
+        try
+        {
+            verified = await fileStorage.VerifyDirectUploadAsync(
+                upload.StorageProvider,
+                upload.StorageKey,
+                upload.ResourceType,
+                cancellationToken);
+        }
+        catch (FileStorageException exception)
+        {
+            logger.LogWarning(
+                exception,
+                "Failed to verify pending direct upload {UploadId} for account {AccountId}. TraceId: {TraceId}",
+                upload.Id,
+                accountId,
+                HttpContext.TraceIdentifier);
+
+            return StatusCode(
+                StatusCodes.Status502BadGateway,
+                Failure("The storage provider could not verify this upload."));
+        }
+
+        if (verified is null)
+        {
+            if (upload.DirectUploadExpiresAt is { } expiresAt &&
+                expiresAt <= DateTimeOffset.UtcNow)
+            {
+                db.Uploads.Remove(upload);
+                await db.SaveChangesAsync(cancellationToken);
+                return NotFound(Failure("The requested upload was not found."));
+            }
+
+            return Conflict(Failure(
+                "The direct upload has not been completed yet.",
+                "Upload the file to the signed URL before completing this upload."));
+        }
+
+        upload.Status = "ready";
+        upload.Bytes = verified.Bytes;
+        upload.DirectUploadExpiresAt = null;
+        if (!string.IsNullOrWhiteSpace(verified.ContentType))
+            upload.ContentType = verified.ContentType;
+
+        await db.SaveChangesAsync(cancellationToken);
+        return Ok(Success("Upload completed successfully.", ToResponse(upload)));
     }
 
     [HttpDelete("{id:guid}")]
