@@ -60,6 +60,59 @@ namespace FileBeam.Migrations
                     b.ToTable("accounts", (string)null);
                 });
 
+            modelBuilder.Entity("FileBeam.Models.AccountCreationIdempotency", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<Guid>("AccountId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("account_id");
+
+                    b.Property<Guid>("ApiKeyId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("api_key_id");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
+
+                    b.Property<string>("IdempotencyKeyHash")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("idempotency_key_hash");
+
+                    b.Property<Guid>("OwnerAccountId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("owner_account_id");
+
+                    b.Property<string>("ProtectedApiKey")
+                        .IsRequired()
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)")
+                        .HasColumnName("protected_api_key");
+
+                    b.Property<string>("RequestHash")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("request_hash");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("AccountId");
+
+                    b.HasIndex("ApiKeyId");
+
+                    b.HasIndex("OwnerAccountId", "IdempotencyKeyHash")
+                        .IsUnique()
+                        .HasDatabaseName("ux_account_creation_idempotency_owner_key");
+
+                    b.ToTable("account_creation_idempotency", (string)null);
+                });
+
             modelBuilder.Entity("FileBeam.Models.ApiKey", b =>
                 {
                     b.Property<Guid>("Id")
@@ -119,59 +172,6 @@ namespace FileBeam.Migrations
                     b.ToTable("api_keys", (string)null);
                 });
 
-            modelBuilder.Entity("FileBeam.Models.AccountCreationIdempotency", b =>
-                {
-                    b.Property<Guid>("Id")
-                        .HasColumnType("uuid")
-                        .HasColumnName("id");
-
-                    b.Property<Guid>("AccountId")
-                        .HasColumnType("uuid")
-                        .HasColumnName("account_id");
-
-                    b.Property<Guid>("ApiKeyId")
-                        .HasColumnType("uuid")
-                        .HasColumnName("api_key_id");
-
-                    b.Property<DateTimeOffset>("CreatedAt")
-                        .HasColumnType("timestamp with time zone")
-                        .HasColumnName("created_at");
-
-                    b.Property<string>("IdempotencyKeyHash")
-                        .IsRequired()
-                        .HasMaxLength(64)
-                        .HasColumnType("character varying(64)")
-                        .HasColumnName("idempotency_key_hash");
-
-                    b.Property<Guid>("OwnerAccountId")
-                        .HasColumnType("uuid")
-                        .HasColumnName("owner_account_id");
-
-                    b.Property<string>("ProtectedApiKey")
-                        .IsRequired()
-                        .HasMaxLength(500)
-                        .HasColumnType("character varying(500)")
-                        .HasColumnName("protected_api_key");
-
-                    b.Property<string>("RequestHash")
-                        .IsRequired()
-                        .HasMaxLength(64)
-                        .HasColumnType("character varying(64)")
-                        .HasColumnName("request_hash");
-
-                    b.HasKey("Id");
-
-                    b.HasIndex("AccountId");
-
-                    b.HasIndex("ApiKeyId");
-
-                    b.HasIndex("OwnerAccountId", "IdempotencyKeyHash")
-                        .IsUnique()
-                        .HasDatabaseName("ux_account_creation_idempotency_owner_key");
-
-                    b.ToTable("account_creation_idempotency", (string)null);
-                });
-
             modelBuilder.Entity("FileBeam.Models.UploadRecord", b =>
                 {
                     b.Property<Guid>("Id")
@@ -190,18 +190,6 @@ namespace FileBeam.Migrations
                         .HasColumnType("bigint")
                         .HasColumnName("bytes");
 
-                    b.Property<string>("StorageObjectId")
-                        .IsRequired()
-                        .HasMaxLength(200)
-                        .HasColumnType("character varying(200)")
-                        .HasColumnName("storage_object_id");
-
-                    b.Property<string>("StorageKey")
-                        .IsRequired()
-                        .HasMaxLength(500)
-                        .HasColumnType("character varying(500)")
-                        .HasColumnName("storage_key");
-
                     b.Property<string>("ContentType")
                         .HasMaxLength(200)
                         .HasColumnType("character varying(200)")
@@ -210,6 +198,10 @@ namespace FileBeam.Migrations
                     b.Property<DateTimeOffset>("CreatedAt")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("created_at");
+
+                    b.Property<DateTimeOffset?>("DirectUploadExpiresAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("direct_upload_expires_at");
 
                     b.Property<string>("Format")
                         .HasMaxLength(50)
@@ -228,6 +220,26 @@ namespace FileBeam.Migrations
                         .HasColumnType("character varying(30)")
                         .HasColumnName("resource_type");
 
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasDefaultValue("ready")
+                        .HasColumnName("status");
+
+                    b.Property<string>("StorageKey")
+                        .IsRequired()
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)")
+                        .HasColumnName("storage_key");
+
+                    b.Property<string>("StorageObjectId")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("storage_object_id");
+
                     b.Property<string>("StorageProvider")
                         .IsRequired()
                         .HasMaxLength(50)
@@ -244,25 +256,14 @@ namespace FileBeam.Migrations
 
                     b.HasIndex("ApiKeyId");
 
+                    b.HasIndex("AccountId", "CreatedAt")
+                        .HasDatabaseName("ix_uploads_account_created_at");
+
                     b.HasIndex("StorageProvider", "StorageObjectId")
                         .IsUnique()
                         .HasDatabaseName("ux_uploads_storage_provider_object_id");
 
-                    b.HasIndex("AccountId", "CreatedAt")
-                        .HasDatabaseName("ix_uploads_account_created_at");
-
                     b.ToTable("uploads", (string)null);
-                });
-
-            modelBuilder.Entity("FileBeam.Models.ApiKey", b =>
-                {
-                    b.HasOne("FileBeam.Models.Account", "Account")
-                        .WithMany("ApiKeys")
-                        .HasForeignKey("AccountId")
-                        .OnDelete(DeleteBehavior.Cascade)
-                        .IsRequired();
-
-                    b.Navigation("Account");
                 });
 
             modelBuilder.Entity("FileBeam.Models.AccountCreationIdempotency", b =>
@@ -284,6 +285,17 @@ namespace FileBeam.Migrations
                         .HasForeignKey("OwnerAccountId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
+                });
+
+            modelBuilder.Entity("FileBeam.Models.ApiKey", b =>
+                {
+                    b.HasOne("FileBeam.Models.Account", "Account")
+                        .WithMany("ApiKeys")
+                        .HasForeignKey("AccountId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Account");
                 });
 
             modelBuilder.Entity("FileBeam.Models.UploadRecord", b =>

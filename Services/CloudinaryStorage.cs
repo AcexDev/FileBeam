@@ -1,3 +1,4 @@
+using System.Net;
 using CloudinaryDotNet;
 using CloudinaryDotNet.Actions;
 using CloudinaryAccount = CloudinaryDotNet.Account;
@@ -6,6 +7,8 @@ namespace FileBeam.Services;
 
 public sealed class CloudinaryStorage : IFileStorage
 {
+    public string Provider => "cloudinary";
+
     private readonly Cloudinary _cloudinary;
 
     public CloudinaryStorage(IConfiguration configuration)
@@ -90,5 +93,86 @@ public sealed class CloudinaryStorage : IFileStorage
             throw new FileStorageException(
                 result.Error.Message ?? "Cloudinary deletion failed.");
         }
+    }
+
+    public string GetDownloadUrl(string objectKey, string storedUrl) => storedUrl;
+
+    public DirectUploadPlan CreateDirectUpload(
+        string fileName,
+        string? contentType,
+        Guid accountId)
+    {
+        var safeFileName = StorageMetadataHelper.NormalizeFileName(fileName);
+        var objectId = Guid.NewGuid().ToString("N");
+        var folder = $"filebeam/{accountId:D}";
+        var objectKey = $"{folder}/{objectId}";
+        var timestamp = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        var expiresAt = DateTimeOffset.UtcNow.AddMinutes(15);
+
+        var parameters = new SortedDictionary<string, object>
+        {
+            ["folder"] = folder,
+            ["public_id"] = objectId,
+            ["timestamp"] = timestamp
+        };
+
+        var signature = _cloudinary.Api.SignParameters(parameters);
+        var cloudName = _cloudinary.Api.Account.Cloud;
+        var apiKey = _cloudinary.Api.Account.ApiKey;
+        var uploadUrl = $"https://api.cloudinary.com/v1_1/{cloudName}/auto/upload";
+        var resourceType = StorageMetadataHelper.ResolveResourceType(safeFileName, contentType);
+        var format = StorageMetadataHelper.ResolveFormat(safeFileName);
+        var downloadUrl = $"https://res.cloudinary.com/{cloudName}/{resourceType}/upload/{objectKey}";
+
+        var formFields = new Dictionary<string, string>
+        {
+            ["api_key"] = apiKey,
+            ["timestamp"] = timestamp.ToString(),
+            ["signature"] = signature,
+            ["folder"] = folder,
+            ["public_id"] = objectId
+        };
+
+        return new DirectUploadPlan(
+            Provider,
+            objectId,
+            objectKey,
+            downloadUrl,
+            resourceType,
+            format,
+            "POST",
+            uploadUrl,
+            new Dictionary<string, string>(),
+            formFields,
+            expiresAt);
+    }
+
+    public async Task<VerifiedStoredFile?> VerifyDirectUploadAsync(
+        string objectKey,
+        string resourceType,
+        CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+
+        var parsedResourceType = resourceType.ToLowerInvariant() switch
+        {
+            "image" => ResourceType.Image,
+            "video" => ResourceType.Video,
+            _ => ResourceType.Raw
+        };
+
+        var result = await _cloudinary.GetResourceAsync(
+            new GetResourceParams(objectKey) { ResourceType = parsedResourceType });
+
+        if (result.StatusCode == HttpStatusCode.NotFound)
+            return null;
+
+        if (result.Error is not null)
+        {
+            throw new FileStorageException(
+                result.Error.Message ?? "Cloudinary verification failed.");
+        }
+
+        return new VerifiedStoredFile(result.Bytes, null);
     }
 }

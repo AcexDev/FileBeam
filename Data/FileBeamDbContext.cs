@@ -159,6 +159,13 @@ public sealed class FileBeamDbContext(DbContextOptions<FileBeamDbContext> option
                 .HasColumnName("format")
                 .HasMaxLength(50);
             entity.Property(upload => upload.Bytes).HasColumnName("bytes").IsRequired();
+            entity.Property(upload => upload.Status)
+                .HasColumnName("status")
+                .HasMaxLength(20)
+                .HasDefaultValue("ready")
+                .IsRequired();
+            entity.Property(upload => upload.DirectUploadExpiresAt)
+                .HasColumnName("direct_upload_expires_at");
             entity.Property(upload => upload.CreatedAt).HasColumnName("created_at").IsRequired();
 
             entity.HasIndex(upload => new { upload.StorageProvider, upload.StorageObjectId })

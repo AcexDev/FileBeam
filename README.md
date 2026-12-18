@@ -59,12 +59,19 @@ These settings can also be supplied through environment variables. Nested keys u
 | Setting | Environment variable |
 | --- | --- |
 | PostgreSQL connection | `ConnectionStrings__DefaultConnection` |
+| Active storage provider (`cloudinary` or `backblaze`) | `Storage__Provider` |
 | Cloudinary cloud name | `Cloudinary__CloudName` |
 | Cloudinary API key | `Cloudinary__ApiKey` |
 | Cloudinary API secret | `Cloudinary__ApiSecret` |
+| Backblaze B2 key ID | `Backblaze__KeyId` |
+| Backblaze B2 application key | `Backblaze__ApplicationKey` |
+| Backblaze B2 bucket name | `Backblaze__BucketName` |
+| Backblaze B2 S3 endpoint URL | `Backblaze__ServiceUrl` |
+| Backblaze B2 public base URL (optional) | `Backblaze__PublicBaseUrl` |
+| Backblaze presigned URL lifetime in minutes (optional, default `60`) | `Backblaze__PresignedUrlMinutes` |
 | Account-creation encryption key | `AccountCreation__EncryptionKey` |
 
-The active storage adapter is registered in `Program.cs`. `IFileStorage` separates upload handling from the provider implementation; provider-specific credentials and configuration belong to the adapter.
+The active storage provider is selected via `Storage:Provider` (`cloudinary` by default, or `backblaze`) and routed through `IFileStorageRouter` in `Program.cs`. `IFileStorage` separates upload/delete handling from each provider implementation; deletes automatically route to the provider recorded on the `UploadRecord`.
 
 ## Run locally
 
@@ -122,6 +129,7 @@ There is no public signup route. Only the bootstrap owner can create accounts. T
 | `POST` | `/v1/accounts` | Bootstrap owner | Create an account and issue its initial API key |
 | `POST` | `/v1/uploads` | `uploads:write` | Upload one multipart file in the `file` field |
 | `POST` | `/v1/uploads/batch` | `uploads:write` | Upload up to five files in repeated `files` fields |
+| `POST` | `/v1/uploads/direct` | `uploads:write` | Initialize a direct-to-storage upload and return a signed upload URL |
 | `GET` | `/v1/uploads?limit=25&offset=0` | `uploads:read` | List this account's uploads |
 | `GET` | `/v1/uploads/{id}` | `uploads:read` | Retrieve one of this account's uploads |
 | `DELETE` | `/v1/uploads/{id}` | `uploads:write` | Delete one of this account's uploads; returns `204 No Content` on success |
@@ -174,7 +182,7 @@ FileBeam's current limits are:
 | Single multipart request | 26 MiB |
 | Batch multipart request | 126 MiB |
 
-The multipart request caps include form boundaries and headers. The configured storage provider may impose additional limits. The current upload flow sends file bytes through FileBeam; the storage adapter uploads them to the provider, then FileBeam records ownership and file metadata in PostgreSQL. This is not a resumable or direct-to-storage upload flow.
+The multipart request caps include form boundaries and headers. The configured storage provider may impose additional limits. `POST /v1/uploads/direct` creates a presigned URL so the client sends file bytes directly to Backblaze B2; FileBeam verifies the stored object when the upload record is retrieved. The direct-upload initialization body contains the filename and optional content type, not the file size. The direct-upload route is available when Backblaze storage is configured.
 
 Example single upload:
 
