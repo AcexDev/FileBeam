@@ -1,6 +1,6 @@
 # FileBeam
 
-FileBeam is an ASP.NET Core 10 API for account-scoped file uploads. It authenticates requests with API keys, stores account and upload metadata in PostgreSQL, and stores file objects through an `IFileStorage` adapter. Cloudinary is the current storage adapter.
+FileBeam is an ASP.NET Core 10 API for account-scoped file uploads. It authenticates requests with API keys, stores account and upload metadata in PostgreSQL, and stores file objects through provider adapters. Cloudinary and Backblaze B2 are supported.
 
 ## Features
 
@@ -23,7 +23,7 @@ FileBeam is an ASP.NET Core 10 API for account-scoped file uploads. It authentic
 - `Models/` contains persisted entities.
 - `Responses/` contains the shared response envelope and error type.
 - `Security/` contains API-key authentication.
-- `Services/IFileStorage.cs` defines the storage contract; `Services/CloudinaryStorage.cs` implements it.
+- `Services/IFileStorage.cs` defines the storage contract; `Services/CloudinaryStorage.cs` and `Services/BackblazeStorage.cs` implement it.
 - `Services/` also contains API-key and account-creation secret-protection services.
 - `Setup/` contains the one-time bootstrap command.
 - `Validation/` contains request validators and the MVC validation filter.
@@ -32,7 +32,7 @@ FileBeam is an ASP.NET Core 10 API for account-scoped file uploads. It authentic
 
 - .NET 10 SDK
 - PostgreSQL
-- Cloudinary credentials for the current storage adapter
+- Credentials for the selected storage provider
 
 ## Configuration
 
@@ -71,7 +71,7 @@ These settings can also be supplied through environment variables. Nested keys u
 | Backblaze presigned URL lifetime in minutes (optional, default `60`) | `Backblaze__PresignedUrlMinutes` |
 | Account-creation encryption key | `AccountCreation__EncryptionKey` |
 
-The active storage provider is selected via `Storage:Provider` (`cloudinary` by default, or `backblaze`) and routed through `IFileStorageRouter` in `Program.cs`. `IFileStorage` separates upload/delete handling from each provider implementation; deletes automatically route to the provider recorded on the `UploadRecord`.
+The active storage provider is selected via `Storage:Provider` (`cloudinary` by default, or `backblaze`) and routed through `IFileStorageRouter`. Configure the credentials for the selected provider. Direct uploads are supported by both adapters. `IFileStorage` separates upload/delete handling from each provider implementation; deletes automatically route to the provider recorded on the `UploadRecord`.
 
 ## Run locally
 
@@ -182,7 +182,7 @@ FileBeam's current limits are:
 | Single multipart request | 26 MiB |
 | Batch multipart request | 126 MiB |
 
-The multipart request caps include form boundaries and headers. The configured storage provider may impose additional limits. `POST /v1/uploads/direct` creates a presigned URL so the client sends file bytes directly to Backblaze B2; FileBeam verifies the stored object when the upload record is retrieved. The direct-upload initialization body contains the filename and optional content type, not the file size. The direct-upload route is available when Backblaze storage is configured.
+The multipart request caps include form boundaries and headers. The configured storage provider may impose additional limits. `POST /v1/uploads/direct` creates a signed upload request so the client sends file bytes directly to the selected provider; FileBeam verifies the stored object when its upload record is retrieved. The initialization body contains the filename and optional content type, not the file size. Backblaze uses a presigned `PUT`; Cloudinary uses a signed multipart `POST` with the form fields returned by initialization. Direct uploads are available when the selected provider is configured. The server records the actual byte count when it verifies the object; the direct upload does not currently apply the regular-upload per-file limits.
 
 Example single upload:
 
@@ -224,7 +224,7 @@ The successful key-revocation response is bodyless (`204 No Content`).
 
 ## Storage and database
 
-`IFileStorage` defines the provider-facing upload operation, and `CloudinaryStorage` is the current implementation. Upload records store a provider name, provider object ID, storage key, URL, and file metadata. This lets a future storage adapter use the same controller flow and provider-neutral record fields.
+`IFileStorage` defines the provider-facing upload, delete, download URL, direct-upload, and verification operations. `CloudinaryStorage` and `BackblazeStorage` implement the contract. Upload records store the provider name, provider object ID, storage key, URL, and file metadata, allowing records to continue using the correct provider when the active provider setting changes.
 
 PostgreSQL stores accounts, API keys, upload metadata, and encrypted account-creation idempotency records. API-key rows contain a hash and prefix, not the plaintext secret. The idempotency record separately keeps an encrypted copy of the initial key so a retry can replay the original account-creation response. Uploaded file bytes live in the configured storage provider.
 
