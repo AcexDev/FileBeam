@@ -49,12 +49,11 @@ public sealed class AccountsController(
         var name = request.Name.Trim();
 
         if (string.IsNullOrWhiteSpace(idempotencyKey) ||
-            idempotencyKey.Length > 128 ||
-            idempotencyKey.Any(char.IsControl))
+            !Guid.TryParseExact(idempotencyKey.Trim(), "D", out _))
         {
             return BadRequest(Failure(
                 "A valid Idempotency-Key header is required.",
-                new ApiError("idempotencyKey", "Use a unique client-generated value up to 128 characters, such as a UUID.")));
+                new ApiError("idempotencyKey", "Use a unique UUID in standard hyphenated format, such as 6b3724a1-7999-49a0-b316-e8c079f567b3.")));
         }
 
         if (!secretProtector.IsConfigured)
